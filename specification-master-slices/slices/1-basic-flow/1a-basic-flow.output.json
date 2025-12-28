@@ -1,6 +1,6 @@
 [
     {
-        "vulnerability": "A",
+        "vulnerability": "A_1",
         "source": [
             "c",
             2
@@ -16,4 +16,5 @@
             ]
         ]
     }
-]
+] 
+
