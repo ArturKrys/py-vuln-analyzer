@@ -10,7 +10,7 @@ def parse_arguments():
     parser = argparse.ArgumentParser(description="Analyze Python source code for vulnerabilities.")
     parser.add_argument("source_file", type=Path, help="Path to the python source file")
     parser.add_argument("vuln_file", type=Path, help="Path to the vulnerabilities JSON file")
-    parser.add_argument("--debug", action="store_true", help="Dump the AST tree to a JSON file for debugging")
+    parser.add_argument("--debug", action="store_true", help="Enable debug output")
     return parser.parse_args()
 
 def main():
@@ -34,7 +34,8 @@ def main():
 
         # 3. JsonTree Debug Output
         if args.debug:
-            debug_path = f"{args.source_file.name}_tree.json"
+            debug_file = f"{args.source_file.name}_tree.json"
+            debug_path = Path("tree") / debug_file
             with open(debug_path, "w") as outfile:
                 json.dump(ast_dict, outfile, indent=2)
             print(f"Debug AST saved to {debug_path}")
@@ -44,14 +45,16 @@ def main():
             vuln_dict = json.load(f)
 
         # 5. Run Analysis
-        labeler = VulnerabilityLabeler(vuln_dict)
+        labeler = VulnerabilityLabeler(vuln_dict, debug=args.debug)
         labeler.analyze(ast_dict)
 
         # 6. Save Results
         output_filename = args.source_file.stem + ".output.json"
         output_path = Path("output") / output_filename
+        with open(output_path, "w") as outfile:
+            json.dump(labeler.vulnerabilities.detected, outfile, indent=4)
         
-        labeler.save_results(output_path)
+        print(f"Analysis complete. Output saved to {output_path}")
 
     except SyntaxError as e:
         sys.exit(f"Syntax Error in {args.source_file}: {e}")

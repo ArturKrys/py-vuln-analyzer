@@ -1,150 +1,295 @@
 from __future__ import annotations
 import json
-from collections import deque
-from typing import List, Dict, Any, Optional
+import sys
+from typing import List, Dict, Any, Optional, Set, Tuple
+
+# =============================================================================
+# 1. CORE DATA STRUCTURES
+# =============================================================================
+
+class Pattern:
+    def __init__(self, name: str, sources: List[str], sanitizers: List[str], sinks: List[str], implicit: bool = False):
+        self.name = name
+        self.sources = set(sources)
+        self.sanitizers = set(sanitizers)
+        self.sinks = set(sinks)
+        self.implicit = implicit
+
+class Label:
+    def __init__(self):
+        self.sources: Set[Tuple[str, int]] = set()
+        self.sanitizers: List[Tuple[str, int]] = []
+
+    def add_source(self, name: str, line: int):
+        self.sources.add((name, line))
+
+    def add_sanitizer(self, name: str, line: int):
+        self.sanitizers.append((name, line))
+    
+    def copy(self) -> Label:
+        new_label = Label()
+        new_label.sources = self.sources.copy()
+        new_label.sanitizers = list(self.sanitizers)
+        return new_label
+
+    def combine(self, other: Label) -> Label:
+        new_label = self.copy()
+        new_label.sources.update(other.sources)
+        # Combine sanitizers: simple list extension (history)
+        new_label.sanitizers.extend(other.sanitizers)
+        return new_label
+    
+    def __repr__(self):
+        return f"Label(srcs={self.sources}, sans={self.sanitizers})"
+
+class MultiLabel:
+    def __init__(self):
+        self.labels: Dict[str, Label] = {}
+
+    def get_label(self, pattern_name: str) -> Label:
+        if pattern_name not in self.labels:
+            self.labels[pattern_name] = Label()
+        return self.labels[pattern_name]
+
+    def add_source(self, pattern_name: str, source_name: str, line: int):
+        self.get_label(pattern_name).add_source(source_name, line)
+
+    def add_sanitizer(self, pattern_name: str, sanitizer_name: str, line: int):
+        if pattern_name in self.labels:
+            self.labels[pattern_name].add_sanitizer(sanitizer_name, line)
+
+    def combine(self, other: MultiLabel) -> MultiLabel:
+        new_ml = MultiLabel()
+        all_patterns = set(self.labels.keys()) | set(other.labels.keys())
+        for p in all_patterns:
+            l1 = self.labels.get(p)
+            l2 = other.labels.get(p)
+            if l1 and l2:
+                new_ml.labels[p] = l1.combine(l2)
+            elif l1:
+                new_ml.labels[p] = l1.copy()
+            elif l2:
+                new_ml.labels[p] = l2.copy()
+        return new_ml
+    
+    def __repr__(self):
+        return f"MultiLabel({self.labels})"
+
+class Policy:
+    def __init__(self, patterns_data: List[Dict]):
+        self.patterns: List[Pattern] = []
+        for p in patterns_data:
+            self.patterns.append(Pattern(
+                p['vulnerability'], 
+                p['sources'], 
+                p['sanitizers'], 
+                p['sinks'],
+                p.get('implicit') == 'yes'
+            ))
+
+    def get_patterns_for_source(self, name: str) -> List[Pattern]:
+        return [p for p in self.patterns if name in p.sources]
+
+    def get_patterns_for_sanitizer(self, name: str) -> List[Pattern]:
+        return [p for p in self.patterns if name in p.sanitizers]
+
+    def get_patterns_for_sink(self, name: str) -> List[Pattern]:
+        return [p for p in self.patterns if name in p.sinks]
+
+class MultiLabelling:
+    def __init__(self):
+        self.map: Dict[str, MultiLabel] = {}
+
+    def get_multilabel(self, var_name: str) -> MultiLabel:
+        return self.map.get(var_name, MultiLabel())
+
+    def set_multilabel(self, var_name: str, multilabel: MultiLabel):
+        self.map[var_name] = multilabel
+    
+    def __repr__(self):
+        return str(self.map)
+
+class Vulnerabilities:
+    def __init__(self):
+        self.detected: List[Dict[str, Any]] = []
+
+    def report(self, pattern: Pattern, source: Tuple[str, int], sink: Tuple[str, int], sanitizers: List[Tuple[str, int]]):
+        entry = {
+            "vulnerability": pattern.name,
+            "source": list(source),
+            "sink": list(sink),
+            "flows": [
+                ["explicit", [list(s) for s in sanitizers]]
+            ]
+        }
+        # Deduplication to avoid exact identical reports
+        if entry not in self.detected:
+            self.detected.append(entry)
+
+# =============================================================================
+# 2. LOGIC & TRAVERSAL
+# =============================================================================
 
 class VulnerabilityLabeler:
-    """
-    Traverses the Python AST (in dict format) to label vulnerabilities.
-    """
-    def __init__(self, vuln_definitions: List[Dict[str, Any]]):
-        self.vuln_definitions = vuln_definitions
-        self.vulnerabilities: List[Dict[str, Any]] = []
-        
-        # Tracks current scope/context (variables and their taint status)
-        self.active_contexts: List[Dict[str, Any]] = [{}] 
-        
-        # Stack to track implicit flows (e.g., inside 'if' conditions)
-        self.implicit_sources: deque = deque()
+    def __init__(self, vuln_data: List[Dict[str, Any]], debug: bool = False):
+        self.policy = Policy(vuln_data)
+        self.vulnerabilities = Vulnerabilities()
+        self.debug = debug
+
+    def log(self, message: str):
+        if self.debug:
+            print(f"[DEBUG] {message}", file=sys.stderr)
 
     def analyze(self, ast_root: Dict[str, Any]):
-        """
-        Main entry point. Starts traversal at the root.
-        """
-        # The root is usually a 'Module' containing a 'body' list
-        self.visit(ast_root)
+        initial_labelling = MultiLabelling()
+        initial_pc = MultiLabel()
+        self.visit(ast_root, initial_labelling, initial_pc)
 
-    def visit(self, node: Any):
-        """
-        Generic dispatcher. Looks at the 'ast_type' and calls the appropriate method.
-        Example: If ast_type is 'Assign', calls self.visit_Assign(node)
-        """
+    def visit(self, node: Any, labelling: MultiLabelling, pc: MultiLabel) -> MultiLabel:
         if isinstance(node, list):
             for item in node:
-                self.visit(item)
-            return
+                self.visit(item, labelling, pc)
+            return MultiLabel()
 
         if not isinstance(node, dict) or 'ast_type' not in node:
-            return
+            return MultiLabel()
 
         node_type = node['ast_type']
+        method_name = f"visit_{node_type}"
+        visitor = getattr(self, method_name, self.generic_visit)
         
-        # Dynamically find the method named 'visit_NodeTypeName'
-        visitor_method = getattr(self, f"visit_{node_type}", self.generic_visit)
-        visitor_method(node)
+        # self.log(f"Visiting {node_type} at line {node.get('lineno', '?')}")
+        return visitor(node, labelling, pc)
 
-    def generic_visit(self, node: Dict[str, Any]):
-        """
-        Fallback for nodes we haven't explicitly handled. 
-        Recursively visits all children.
-        """
+    def generic_visit(self, node: Dict[str, Any], labelling: MultiLabelling, pc: MultiLabel) -> MultiLabel:
+        result = MultiLabel()
         for key, value in node.items():
-            if key == 'ast_type': 
-                continue
+            if key == 'ast_type': continue
             if isinstance(value, (dict, list)):
-                self.visit(value)
+                child_res = self.visit(value, labelling, pc)
+                result = result.combine(child_res)
+        return result
 
     # --------------------------------------------------------------------------
-    # NODE HANDLERS (Specific logic for Python AST nodes)
+    # EXPRESSIONS
     # --------------------------------------------------------------------------
 
-    def visit_Assign(self, node: Dict[str, Any]):
-        """
-        Handles explicit flows: x = y
-        AST structure: {'targets': [...], 'value': ...}
-        """
-        # 1. Analyze the right-hand side (the value being assigned)
-        # You might want to return the 'taint' status from this visit
-        rhs_value = node.get('value')
-        self.visit(rhs_value) 
-        
-        # 2. Analyze the left-hand side (targets)
-        # In Python, x = y is an Assign node. 'targets' is a list (e.g. x, y = z)
-        for target in node.get('targets', []):
-            self.visit(target)
-            
-            # TODO: YOUR LOGIC HERE
-            # If 'rhs_value' was tainted (is a source or comes from a source),
-            # you must mark 'target' as tainted in self.active_contexts[-1].
-            
-            # Example logic (pseudo-code):
-            # var_name = target['id']
-            # if is_tainted(rhs_value):
-            #     self.active_contexts[-1][var_name] = Tainted(...)
-
-    def visit_Call(self, node: Dict[str, Any]):
-        """
-        Handles function calls: my_func(arg1)
-        AST structure: {'func': ..., 'args': [...]}
-        """
-        # 1. Check the function name (e.g., is it a SINK like 'mark_safe'?)
-        func_node = node.get('func')
-        self.visit(func_node)
-        
-        # Extract name if it's a simple identifier
-        func_name = func_node.get('id') if func_node.get('ast_type') == 'Name' else None
-
-        # 2. Check arguments
-        for arg in node.get('args', []):
-            self.visit(arg)
-            
-            # TODO: YOUR LOGIC HERE
-            # Check if this function is a SINK in self.vuln_definitions.
-            # If it is a SINK, and 'arg' is tainted, report a vulnerability.
-            # if is_sink(func_name) and is_tainted(arg):
-            #     self.report_vulnerability(...)
-            
-            # Check if this function is a SANITIZER.
-            # If so, the return value of this Call node is 'clean'.
-
-    def visit_Name(self, node: Dict[str, Any]):
-        """
-        Handles variables: x
-        AST structure: {'id': 'x', 'ctx': ...}
-        """
+    def visit_Name(self, node: Dict[str, Any], labelling: MultiLabelling, pc: MultiLabel) -> MultiLabel:
         var_name = node.get('id')
-        ctx = node.get('ctx', {}).get('ast_type') # 'Load' or 'Store'
+        ctx = node.get('ctx', {}).get('ast_type')
+        lineno = node.get('lineno', 0)
 
         if ctx == 'Load':
-            # TODO: YOUR LOGIC HERE
-            # We are reading a variable. Check if it is currently tainted 
-            # in self.active_contexts.
-            # Also, per README: "any non-instantiated variable... should be considered as an entry point"
-            pass
+            # 1. Start with what we know about this variable from memory
+            existing_ml = labelling.get_multilabel(var_name)
+            
+            # We must COPY existing ML because we might add new source info 
+            # specific to this usage location, without mutating the memory state itself
+            result_ml = existing_ml.combine(MultiLabel())
 
-    def visit_If(self, node: Dict[str, Any]):
-        """
-        Handles implicit flows: if (user_input): ...
-        AST structure: {'test': ..., 'body': [...], 'orelse': [...]}
-        """
-        # 1. Check the condition (guard)
-        condition = node.get('test')
-        self.visit(condition)
-        
-        # TODO: YOUR LOGIC HERE
-        # If 'condition' has tainted data, push it to self.implicit_sources
-        
-        # 2. Visit the code inside the 'if'
-        self.visit(node.get('body'))
-        
-        # 3. Visit the 'else' block (if any)
-        self.visit(node.get('orelse', []))
+            # 2. Check if this variable acts as a Source (defined in patterns)
+            # e.g., if 'c' is in sources, merely reading 'c' generates taint
+            source_patterns = self.policy.get_patterns_for_source(var_name)
+            for p in source_patterns:
+                self.log(f"Variable '{var_name}' acts as source for {p.name}")
+                result_ml.add_source(p.name, var_name, lineno)
 
-        # TODO: YOUR LOGIC HERE
-        # Pop from self.implicit_sources after leaving the block
+            # 3. Handle Uninstantiated Variables (Implicit Sources)
+            # If variable is not in memory and not a builtin, treat as generic source
+            if var_name not in labelling.map and var_name not in ['True', 'False', 'None', 'print']:
+                self.log(f"Uninstantiated variable '{var_name}' treated as generic source")
+                for p in self.policy.patterns:
+                    result_ml.add_source(p.name, var_name, lineno)
 
-    def save_results(self, output_path: Any):
-        # (Same save logic as before)
-        with open(output_path, "w") as outfile:
-            json.dump(self.vulnerabilities, outfile, indent=4)
-        print(f"Results saved to: {output_path}")
+            return result_ml
+            
+        return MultiLabel()
+
+    def visit_BinOp(self, node: Dict[str, Any], labelling: MultiLabelling, pc: MultiLabel) -> MultiLabel:
+        left = self.visit(node.get('left'), labelling, pc)
+        right = self.visit(node.get('right'), labelling, pc)
+        return left.combine(right)
+
+    def visit_Call(self, node: Dict[str, Any], labelling: MultiLabelling, pc: MultiLabel) -> MultiLabel:
+        func_node = node.get('func')
+        func_name = self._get_name(func_node)
+        lineno = func_node.get('lineno', 0)
+
+        self.log(f"Analyzing call to '{func_name}'")
+
+        # 1. Analyze Arguments
+        args_ml = MultiLabel()
+        for arg in node.get('args', []):
+            arg_ml = self.visit(arg, labelling, pc)
+            args_ml = args_ml.combine(arg_ml)
+
+        # 2. Check Sinks (Function Calls)
+        sink_patterns = self.policy.get_patterns_for_sink(func_name)
+        for p in sink_patterns:
+            label = args_ml.labels.get(p.name)
+            if label and label.sources:
+                for src in label.sources:
+                    self.log(f"!! Vulnerability found: Call Sink '{func_name}' with Source {src}")
+                    self.vulnerabilities.report(p, src, (func_name, lineno), label.sanitizers)
+
+        # 3. Handle Return Value
+        result_ml = args_ml.combine(MultiLabel()) 
+
+        # Source Function
+        source_patterns = self.policy.get_patterns_for_source(func_name)
+        for p in source_patterns:
+            result_ml.add_source(p.name, func_name, lineno)
+
+        # Sanitizer Function
+        sanitizer_patterns = self.policy.get_patterns_for_sanitizer(func_name)
+        for p in sanitizer_patterns:
+            result_ml.add_sanitizer(p.name, func_name, lineno)
+            
+        return result_ml
+
+    # --------------------------------------------------------------------------
+    # STATEMENTS
+    # --------------------------------------------------------------------------
+
+    def visit_Assign(self, node: Dict[str, Any], labelling: MultiLabelling, pc: MultiLabel):
+        lineno = node.get('lineno', 0)
+        
+        # 1. Evaluate RHS (Right Hand Side)
+        rhs_ml = self.visit(node.get('value'), labelling, pc)
+        
+        # 2. Check and Update LHS (Left Hand Side)
+        for target in node.get('targets', []):
+            if target['ast_type'] == 'Name':
+                var_name = target['id']
+                
+                # CHECK: Is the variable being assigned to a SINK?
+                # e.g., d = c, where 'd' is in sinks
+                sink_patterns = self.policy.get_patterns_for_sink(var_name)
+                for p in sink_patterns:
+                    # Check if RHS has taint for this pattern
+                    label = rhs_ml.labels.get(p.name)
+                    if label and label.sources:
+                        for src in label.sources:
+                            self.log(f"!! Vulnerability found: Variable Sink '{var_name}' with Source {src}")
+                            self.vulnerabilities.report(p, src, (var_name, lineno), label.sanitizers)
+
+                # UPDATE: Propagate taint to variable
+                labelling.set_multilabel(var_name, rhs_ml)
+                self.log(f"Assigned taint to '{var_name}': {rhs_ml}")
+        
+        return MultiLabel()
+
+    def visit_Expr(self, node: Dict[str, Any], labelling: MultiLabelling, pc: MultiLabel):
+        self.visit(node.get('value'), labelling, pc)
+        return MultiLabel()
+
+    # --------------------------------------------------------------------------
+    # UTILS
+    # --------------------------------------------------------------------------
+
+    def _get_name(self, node):
+        if node['ast_type'] == 'Name':
+            return node['id']
+        if node['ast_type'] == 'Attribute':
+            return node['attr'] # simplified for basics
+        return "unknown"

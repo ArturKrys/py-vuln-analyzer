@@ -1,1 +1,19 @@
-[]
+[
+    {
+        "vulnerability": "A",
+        "source": [
+            "c",
+            2
+        ],
+        "sink": [
+            "e",
+            4
+        ],
+        "flows": [
+            [
+                "explicit",
+                []
+            ]
+        ]
+    }
+]
