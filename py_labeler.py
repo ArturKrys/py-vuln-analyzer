@@ -17,30 +17,43 @@ class Pattern:
 
 class Label:
     def __init__(self):
-        self.sources: Set[Tuple[str, int]] = set()
-        self.sanitizers: List[Tuple[str, int]] = []
+        # Each Item is: ( (Source_Name, Source_Line), (Sanitizer_1, Sanitizer_2, ...) )
+        self.taints: Set[Tuple[Tuple[str, int], Tuple[Tuple[str, int], ...]]] = set()
 
     def add_source(self, name: str, line: int):
-        self.sources.add((name, line))
+        # Add a new source with an empty sanitizer chain
+        self.taints.add(((name, line), ()))
 
     def add_sanitizer(self, name: str, line: int):
-        self.sanitizers.append((name, line))
+        # Append this sanitizer to ALL existing flows in this label
+        new_taints = set()
+        sanitizer = (name, line)
+        for source, chain in self.taints:
+            # Create a new chain with the new sanitizer appended
+            new_taints.add((source, chain + (sanitizer,)))
+        self.taints = new_taints
     
     def copy(self) -> Label:
         new_label = Label()
-        new_label.sources = self.sources.copy()
-        new_label.sanitizers = list(self.sanitizers)
+        new_label.taints = self.taints.copy()
         return new_label
 
     def combine(self, other: Label) -> Label:
         new_label = self.copy()
-        new_label.sources.update(other.sources)
-        # Combine sanitizers: simple list extension (history)
-        new_label.sanitizers.extend(other.sanitizers)
+        # Union of flows: This preserves distinct paths (one sanitized, one not)
+        new_label.taints.update(other.taints)
         return new_label
     
+    @property
+    def sources(self):
+        return {t[0] for t in self.taints}
+    
+    @property
+    def sanitizers(self):
+        return {t[1] for t in self.taints}
+
     def __repr__(self):
-        return f"Label(srcs={self.sources}, sans={self.sanitizers})"
+        return f"Label({list(self.taints)})"
 
 class MultiLabel:
     def __init__(self):
@@ -115,20 +128,38 @@ class Vulnerabilities:
         self.last_num: Dict[str, int] = {}
 
     def report(self, pattern: Pattern, source: Tuple[str, int], sink: Tuple[str, int], sanitizers: List[Tuple[str, int]]):
-        if pattern.name not in self.last_num:
-            self.last_num[pattern.name] = 1
+        new_flow = ["explicit", [list(s) for s in sanitizers]]
 
-        entry = {
-            "vulnerability": pattern.name + "_" + str(self.last_num[pattern.name]),
-            "source": list(source),
-            "sink": list(sink),
-            "flows": [
-                ["explicit", [list(s) for s in sanitizers]]
-            ]
-        }
-        # Deduplication to avoid exact identical reports
-        if entry not in self.detected:
+        # Check if this vulnerability already exists
+        found_entry = None
+        for entry in self.detected:
+            if (entry['vulnerability'].startswith(pattern.name + "_") and 
+                entry['source'] == list(source) and 
+                entry['sink'] == list(sink)):
+                found_entry = entry
+                break
+        
+        if found_entry:
+            # EXISTING VULNERABILITY: Do NOT increment last_num
+            if new_flow not in found_entry['flows']:
+                found_entry['flows'].append(new_flow)
+        else:
+            # NEW VULNERABILITY: This is where the logic belongs
+            
+            # 2. Check and Initialize if it's the first time we see this Pattern
+            if pattern.name not in self.last_num:
+                self.last_num[pattern.name] = 1
+            
+            entry = {
+                # Use the current number
+                "vulnerability": f"{pattern.name}_{self.last_num[pattern.name]}",
+                "source": list(source),
+                "sink": list(sink),
+                "flows": [new_flow]
+            }
             self.detected.append(entry)
+            
+            # 3. Increment for the next one
             self.last_num[pattern.name] += 1
 
 
@@ -233,10 +264,10 @@ class VulnerabilityLabeler:
         sink_patterns = self.policy.get_patterns_for_sink(func_name)
         for p in sink_patterns:
             label = args_ml.labels.get(p.name)
-            if label and label.sources:
-                for src in label.sources:
+            if label:
+                for src, san_chain in label.taints:
                     self.log(f"!! Vulnerability found: Call Sink '{func_name}' with Source {src}")
-                    self.vulnerabilities.report(p, src, (func_name, lineno), label.sanitizers)
+                    self.vulnerabilities.report(p, src, (func_name, lineno), list(san_chain))
 
         # 3. Handle Return Value
         result_ml = args_ml.combine(MultiLabel()) 
@@ -274,10 +305,10 @@ class VulnerabilityLabeler:
                 for p in sink_patterns:
                     # Check if RHS has taint for this pattern
                     label = rhs_ml.labels.get(p.name)
-                    if label and label.sources:
-                        for src in label.sources:
+                    if label:
+                        for src, san_chain in label.taints:
                             self.log(f"!! Vulnerability found: Variable Sink '{var_name}' with Source {src}")
-                            self.vulnerabilities.report(p, src, (var_name, lineno), label.sanitizers)
+                            self.vulnerabilities.report(p, src, (var_name, lineno), list(san_chain))
 
                 # UPDATE: Propagate taint to variable
                 labelling.set_multilabel(var_name, rhs_ml)

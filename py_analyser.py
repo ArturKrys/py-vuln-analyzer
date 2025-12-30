@@ -53,8 +53,20 @@ def main():
         output_path = Path("output") / output_filename
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
+        results = labeler.vulnerabilities.detected
+
+        # 1. Sort the flows INSIDE each vulnerability (Longest chain first)
+        for entry in results:
+            # Each flow is: ["explicit", [sanitizer_list]]
+            # We sort based on the length of sanitizer_list (index 1)
+            # reverse=True puts the longest lists first (2 items -> 1 item -> 0 items)
+            entry['flows'].sort(key=lambda f: len(f[1]), reverse=True)
+
+        # 2. Sort the main list by vulnerability name (A_1, A_2, B_1...)
+        sorted_results = sorted(results, key=lambda x: x['vulnerability'])
+
         with open(output_path, "w") as outfile:
-            json.dump(labeler.vulnerabilities.detected, outfile, indent=4)
+            json.dump(sorted_results, outfile, indent=4)
         
         print(f"Analysis complete. Output saved to {output_path}")
 
