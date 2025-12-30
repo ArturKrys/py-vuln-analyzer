@@ -51,6 +51,8 @@ def main():
         # 6. Save Results
         output_filename = args.source_file.stem + ".output.json"
         output_path = Path("output") / output_filename
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+
         with open(output_path, "w") as outfile:
             json.dump(labeler.vulnerabilities.detected, outfile, indent=4)
         

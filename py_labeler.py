@@ -112,10 +112,14 @@ class MultiLabelling:
 class Vulnerabilities:
     def __init__(self):
         self.detected: List[Dict[str, Any]] = []
+        self.last_num: Dict[str, int] = {}
 
     def report(self, pattern: Pattern, source: Tuple[str, int], sink: Tuple[str, int], sanitizers: List[Tuple[str, int]]):
+        if pattern.name not in self.last_num:
+            self.last_num[pattern.name] = 1
+
         entry = {
-            "vulnerability": pattern.name,
+            "vulnerability": pattern.name + "_" + str(self.last_num[pattern.name]),
             "source": list(source),
             "sink": list(sink),
             "flows": [
@@ -125,6 +129,8 @@ class Vulnerabilities:
         # Deduplication to avoid exact identical reports
         if entry not in self.detected:
             self.detected.append(entry)
+            self.last_num[pattern.name] += 1
+
 
 # =============================================================================
 # 2. LOGIC & TRAVERSAL
