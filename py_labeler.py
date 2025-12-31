@@ -71,6 +71,9 @@ class MultiLabel:
         if pattern_name in self.labels:
             self.labels[pattern_name].add_sanitizer(sanitizer_name, line)
 
+    def check_if_exists_by_pattern(self, pattern_name: str) -> bool:
+        return pattern_name in self.labels
+
     def combine(self, other: MultiLabel) -> MultiLabel:
         new_ml = MultiLabel()
         all_patterns = set(self.labels.keys()) | set(other.labels.keys())
@@ -244,23 +247,33 @@ class VulnerabilityLabeler:
         lineno = node.get('lineno', 0)
 
         if ctx == 'Load':
-            # 1. Start with what we know about this variable from memory
+            # check if theres variable initialized with this name
             existing_ml = self.labelling.get_multilabel(var_name)
             
-            # We must COPY existing ML because we might add new source info 
-            # specific to this usage location, without mutating the memory state itself
-            result_ml = existing_ml.combine(MultiLabel())
+            # create new label
+            result_ml = existing_ml.combine(pc)
 
-            # 2. Check if this variable acts as a Source (defined in patterns)
-            # e.g., if 'c' is in sources, merely reading 'c' generates taint
+            # check if it acts as source, sanitizer and add it to current label
             source_patterns = self.policy.get_patterns_for_source(var_name)
             for p in source_patterns:
                 self.log(f"Variable '{var_name}' acts as source for {p.name}")
                 result_ml.add_source(p.name, var_name, lineno)
 
+            sanitizer_patterns = self.policy.get_patterns_for_sanitizer(var_name)
+            for p in sanitizer_patterns:
+                result_ml.add_sanitizer(p.name, var_name, lineno)
+
+            # If sink report it
+            sink_patterns = self.policy.get_patterns_for_sink(var_name)
+            for p in sink_patterns:
+                if result_ml.check_if_exists_by_pattern(p.name):
+                    label = result_ml.get_label(p.name)
+                    for src, san_chain in label.taints:
+                        self.vulnerabilities.report(
+                            p, src, (var_name, lineno), list(san_chain))
             return result_ml
             
-        return MultiLabel()
+        return pc
 
     def visit_BinOp(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
         left = self.visit(node.get('left'), pc)
@@ -280,14 +293,15 @@ class VulnerabilityLabeler:
             arg_ml = self.visit(arg, pc)
             args_ml = args_ml.combine(arg_ml)
 
-        # 2. Check Sinks (Function Calls)
+        # 2. Analyze Function Calls
         sink_patterns = self.policy.get_patterns_for_sink(func_name)
         for p in sink_patterns:
-            label = args_ml.labels.get(p.name)
-            if label:
+            if args_ml.check_if_exists_by_pattern(func_name):
+                label = args_ml.labels.get(p.name)
                 for src, san_chain in label.taints:
                     self.log(f"!! Vulnerability found: Call Sink '{func_name}' with Source {src}")
-                    self.vulnerabilities.report(p, src, (func_name, lineno), list(san_chain))
+                    self.vulnerabilities.report(
+                        p, src, (func_name, lineno), list(san_chain))
 
         # 3. Handle Return Value
         result_ml = args_ml.combine(MultiLabel()) 
@@ -319,16 +333,14 @@ class VulnerabilityLabeler:
             if target['ast_type'] == 'Name':
                 var_name = target['id']
                 
-                # CHECK: Is the variable being assigned to a SINK?
-                # e.g., d = c, where 'd' is in sinks
+                # check if it's sink and report it
                 sink_patterns = self.policy.get_patterns_for_sink(var_name)
                 for p in sink_patterns:
-                    # Check if RHS has taint for this pattern
-                    label = rhs_ml.labels.get(p.name)
-                    if label:
+                    if rhs_ml.check_if_exists_by_pattern(p.name):
+                        label = rhs_ml.get_label(p.name)
                         for src, san_chain in label.taints:
-                            self.log(f"!! Vulnerability found: Variable Sink '{var_name}' with Source {src}")
-                            self.vulnerabilities.report(p, src, (var_name, lineno), list(san_chain))
+                            self.vulnerabilities.report(
+                                p, src, (var_name, lineno), list(san_chain))
 
                 # UPDATE: Propagate taint to variable
                 self.labelling.set_multilabel(var_name, rhs_ml)
@@ -337,8 +349,8 @@ class VulnerabilityLabeler:
         return MultiLabel()
 
     def visit_Expr(self, node: Dict[str, Any], pc: MultiLabel):
-        self.visit(node.get('value'), pc)
-        return MultiLabel()
+        new_ml = self.visit(node.get('value'), pc)
+        return new_ml
 
     # --------------------------------------------------------------------------
     # UTILS
