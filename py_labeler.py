@@ -263,14 +263,6 @@ class VulnerabilityLabeler:
             for p in sanitizer_patterns:
                 result_ml.add_sanitizer(p.name, var_name, lineno)
 
-            # If sink report it
-            sink_patterns = self.policy.get_patterns_for_sink(var_name)
-            for p in sink_patterns:
-                if result_ml.check_if_exists_by_pattern(p.name):
-                    label = result_ml.get_label(p.name)
-                    for src, san_chain in label.taints:
-                        self.vulnerabilities.report(
-                            p, src, (var_name, lineno), list(san_chain))
             return result_ml
             
         return pc
@@ -296,7 +288,7 @@ class VulnerabilityLabeler:
         # 2. Analyze Function Calls
         sink_patterns = self.policy.get_patterns_for_sink(func_name)
         for p in sink_patterns:
-            if args_ml.check_if_exists_by_pattern(func_name):
+            if args_ml.check_if_exists_by_pattern(p.name):
                 label = args_ml.labels.get(p.name)
                 for src, san_chain in label.taints:
                     self.log(f"!! Vulnerability found: Call Sink '{func_name}' with Source {src}")
