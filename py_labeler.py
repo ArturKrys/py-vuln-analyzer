@@ -1,7 +1,7 @@
 from __future__ import annotations
 import json
 import sys
-from typing import List, Dict, Any, Optional, Set, Tuple
+from typing import List, Dict, Any, Set, Tuple
 
 # =============================================================================
 # 1. CORE DATA STRUCTURES
@@ -20,7 +20,7 @@ class Label:
         # Each Item is: ( (Source_Name, Source_Line), (Sanitizer_1, Sanitizer_2, ...) )
         self.taints: Set[Tuple[Tuple[str, int], Tuple[Tuple[str, int], ...]]] = set()
 
-    def add_source(self, name: str, line: int):
+    def add_source_to_label(self, name: str, line: int):
         # Add a new source with an empty sanitizer chain
         self.taints.add(((name, line), ()))
 
@@ -65,7 +65,7 @@ class MultiLabel:
         return self.labels[pattern_name]
 
     def add_source(self, pattern_name: str, source_name: str, line: int):
-        self.get_label(pattern_name).add_source(source_name, line)
+        self.get_label(pattern_name).add_source_to_label(source_name, line)
 
     def add_sanitizer(self, pattern_name: str, sanitizer_name: str, line: int):
         if pattern_name in self.labels:
@@ -84,11 +84,10 @@ class MultiLabel:
             elif l2:
                 new_ml.labels[p] = l2.copy()
         return new_ml
-    
-    def __repr__(self):
-        return f"MultiLabel({self.labels})"
 
 class Policy:
+    # Defines a list of Patterns: List[Pattern]
+
     def __init__(self, patterns_data: List[Dict]):
         self.patterns: List[Pattern] = []
         for p in patterns_data:
@@ -118,9 +117,6 @@ class MultiLabelling:
 
     def set_multilabel(self, var_name: str, multilabel: MultiLabel):
         self.map[var_name] = multilabel
-    
-    def __repr__(self):
-        return str(self.map)
 
 class Vulnerabilities:
     def __init__(self):
@@ -172,53 +168,84 @@ class VulnerabilityLabeler:
         self.policy = Policy(vuln_data)
         self.vulnerabilities = Vulnerabilities()
         self.debug = debug
+        self.labelling = MultiLabelling()
 
     def log(self, message: str):
         if self.debug:
             print(f"[DEBUG] {message}", file=sys.stderr)
 
     def analyze(self, ast_root: Dict[str, Any]):
-        initial_labelling = MultiLabelling()
         initial_pc = MultiLabel()
-        self.visit(ast_root, initial_labelling, initial_pc)
+        # Remove Module node
+        ast_root = ast_root.get('body')
+        self.visit(ast_root, initial_pc)
 
-    def visit(self, node: Any, labelling: MultiLabelling, pc: MultiLabel) -> MultiLabel:
+    def visit(self, node: Any, pc: MultiLabel) -> MultiLabel:
         if isinstance(node, list):
             for item in node:
-                self.visit(item, labelling, pc)
+                self.visit(item, pc)
             return MultiLabel()
 
         if not isinstance(node, dict) or 'ast_type' not in node:
             return MultiLabel()
 
         node_type = node['ast_type']
-        method_name = f"visit_{node_type}"
-        visitor = getattr(self, method_name, self.generic_visit)
-        
-        # self.log(f"Visiting {node_type} at line {node.get('lineno', '?')}")
-        return visitor(node, labelling, pc)
+      
+        match node_type:
+            # --- Expressions ---
+            case "Constant":
+                return self.visit_Constant(node, pc)
+            case "Name":
+                return self.visit_Name(node, pc)
+            case "BinOp":
+                return self.visit_BinOp(node, pc)
+            case "UnaryOp":
+                return self.visit_UnaryOp(node, pc)
+            case "BoolOp":
+                return self.visit_BoolOp(node, pc)
+            case "Compare":
+                return self.visit_Compare(node, pc)
+            case "Call":
+                return self.visit_Call(node, pc)
+            case "Attribute":
+                return self.visit_Attribute(node, pc)
+            case "Subscript":
+                return self.visit_Subscript(node, pc)
 
-    def generic_visit(self, node: Dict[str, Any], labelling: MultiLabelling, pc: MultiLabel) -> MultiLabel:
-        result = MultiLabel()
-        for key, value in node.items():
-            if key == 'ast_type': continue
-            if isinstance(value, (dict, list)):
-                child_res = self.visit(value, labelling, pc)
-                result = result.combine(child_res)
-        return result
+            # --- Statements ---
+            case "Expr":
+                return self.visit_Expr(node, pc)
+            case "Assign":
+                return self.visit_Assign(node, pc)
+            case "If":
+                return self.visit_If(node, pc)
+            case "While":
+                return self.visit_While(node, pc)
+
+            # --- Default Fallback ---
+            case _:
+                print("Error: Unknown node type")
 
     # --------------------------------------------------------------------------
     # EXPRESSIONS
     # --------------------------------------------------------------------------
 
-    def visit_Name(self, node: Dict[str, Any], labelling: MultiLabelling, pc: MultiLabel) -> MultiLabel:
+    def visit_Constant(self, node: Dict[str, Any], pc: MultiLabel)  -> MultiLabel:
+        # Constants don't affect integrity
+        return MultiLabel()
+
+    def visit_Name(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
+        # Used when the name of a variable is read. It has 2 possible contexts: 'Store' and 'Load'. 'Store' is for when
+        # the variable will be assigned a new value and will only be useful for assign in our case. 'Load' is for
+        # when the value of the variable is used like in an expression.
+        
         var_name = node.get('id')
         ctx = node.get('ctx', {}).get('ast_type')
         lineno = node.get('lineno', 0)
 
         if ctx == 'Load':
             # 1. Start with what we know about this variable from memory
-            existing_ml = labelling.get_multilabel(var_name)
+            existing_ml = self.labelling.get_multilabel(var_name)
             
             # We must COPY existing ML because we might add new source info 
             # specific to this usage location, without mutating the memory state itself
@@ -231,23 +258,16 @@ class VulnerabilityLabeler:
                 self.log(f"Variable '{var_name}' acts as source for {p.name}")
                 result_ml.add_source(p.name, var_name, lineno)
 
-            # 3. Handle Uninstantiated Variables (Implicit Sources)
-            # If variable is not in memory and not a builtin, treat as generic source
-            if var_name not in labelling.map and var_name not in ['True', 'False', 'None', 'print']:
-                self.log(f"Uninstantiated variable '{var_name}' treated as generic source")
-                for p in self.policy.patterns:
-                    result_ml.add_source(p.name, var_name, lineno)
-
             return result_ml
             
         return MultiLabel()
 
-    def visit_BinOp(self, node: Dict[str, Any], labelling: MultiLabelling, pc: MultiLabel) -> MultiLabel:
-        left = self.visit(node.get('left'), labelling, pc)
-        right = self.visit(node.get('right'), labelling, pc)
+    def visit_BinOp(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
+        left = self.visit(node.get('left'), pc)
+        right = self.visit(node.get('right'), pc)
         return left.combine(right)
 
-    def visit_Call(self, node: Dict[str, Any], labelling: MultiLabelling, pc: MultiLabel) -> MultiLabel:
+    def visit_Call(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
         func_node = node.get('func')
         func_name = self._get_name(func_node)
         lineno = func_node.get('lineno', 0)
@@ -257,7 +277,7 @@ class VulnerabilityLabeler:
         # 1. Analyze Arguments
         args_ml = MultiLabel()
         for arg in node.get('args', []):
-            arg_ml = self.visit(arg, labelling, pc)
+            arg_ml = self.visit(arg, pc)
             args_ml = args_ml.combine(arg_ml)
 
         # 2. Check Sinks (Function Calls)
@@ -288,11 +308,11 @@ class VulnerabilityLabeler:
     # STATEMENTS
     # --------------------------------------------------------------------------
 
-    def visit_Assign(self, node: Dict[str, Any], labelling: MultiLabelling, pc: MultiLabel):
+    def visit_Assign(self, node: Dict[str, Any], pc: MultiLabel):
         lineno = node.get('lineno', 0)
         
         # 1. Evaluate RHS (Right Hand Side)
-        rhs_ml = self.visit(node.get('value'), labelling, pc)
+        rhs_ml = self.visit(node.get('value'), pc)
         
         # 2. Check and Update LHS (Left Hand Side)
         for target in node.get('targets', []):
@@ -311,13 +331,13 @@ class VulnerabilityLabeler:
                             self.vulnerabilities.report(p, src, (var_name, lineno), list(san_chain))
 
                 # UPDATE: Propagate taint to variable
-                labelling.set_multilabel(var_name, rhs_ml)
+                self.labelling.set_multilabel(var_name, rhs_ml)
                 self.log(f"Assigned taint to '{var_name}': {rhs_ml}")
         
         return MultiLabel()
 
-    def visit_Expr(self, node: Dict[str, Any], labelling: MultiLabelling, pc: MultiLabel):
-        self.visit(node.get('value'), labelling, pc)
+    def visit_Expr(self, node: Dict[str, Any], pc: MultiLabel):
+        self.visit(node.get('value'), pc)
         return MultiLabel()
 
     # --------------------------------------------------------------------------
