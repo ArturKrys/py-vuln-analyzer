@@ -55,15 +55,10 @@ def main():
 
         results = labeler.vulnerabilities.detected
 
-        # 1. Sort the flows INSIDE each vulnerability (Longest chain first)
         for entry in results:
-            # Each flow is: ["explicit", [sanitizer_list]]
-            # We sort based on the length of sanitizer_list (index 1)
-            # reverse=True puts the longest lists first (2 items -> 1 item -> 0 items)
             entry['flows'].sort(key=lambda f: len(f[1]), reverse=True)
 
-        # 2. Sort the main list by vulnerability name (A_1, A_2, B_1...)
-        sorted_results = sorted(results, key=lambda x: x['vulnerability'])
+        sorted_results = sorted(results, key=natural_sort_key)
 
         with open(output_path, "w") as outfile:
             json.dump(sorted_results, outfile, indent=4)
@@ -74,6 +69,12 @@ def main():
         sys.exit(f"Syntax Error in {args.source_file}: {e}")
     except Exception as e:
         sys.exit(f"An unexpected error occurred: {e}")
+
+def natural_sort_key(entry):
+    vuln_id = entry['vulnerability']
+    # Split from the numbers to handle names
+    name, number = vuln_id.rsplit('_', 1)
+    return (name, int(number))
 
 if __name__ == "__main__":
     main()
