@@ -26,8 +26,13 @@ class Label:
     def add_sanitizer(self, name: str, line: int):
         new_taints = set()
         sanitizer = (name, line)
+
         for source, chain in self.taints:
-            new_taints.add((source, chain + (sanitizer,)))
+            if sanitizer not in chain:
+                new_taints.add((source, chain + (sanitizer,)))
+            else:
+                new_taints.add((source, chain))
+
         self.taints = new_taints
     
     def copy(self) -> Label:
@@ -268,13 +273,27 @@ class VulnerabilityLabeler:
         return left.combine(right)
 
     def visit_UnaryOp(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
-        return
+        return self.visit(node.get('operand'), pc)
 
     def visit_BoolOp(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
-        return
+        combined_ml = MultiLabel()
+        for value in node.get('values', []):
+            val_ml = self.visit(value, pc)
+            combined_ml = combined_ml.combine(val_ml)
+        return combined_ml
 
     def visit_Compare(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
-        return
+        # Taint flows from the left side and all comparators.
+        
+        # Visit Left Operand
+        combined_ml = self.visit(node.get('left'), pc)
+
+        # Visit all Comparators
+        for comparator in node.get('comparators', []):
+            comp_ml = self.visit(comparator, pc)
+            combined_ml = combined_ml.combine(comp_ml)
+            
+        return combined_ml
 
     def visit_Call(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
         func_node = node.get('func')
@@ -341,6 +360,9 @@ class VulnerabilityLabeler:
             if target['ast_type'] == 'Name':
                 var_name = target['id']
                 
+                if var_name in self.partially_defined:
+                    self.partially_defined.remove(var_name)
+
                 # Check Sink
                 sink_patterns = self.policy.get_patterns_for_sink(var_name)
                 self.check_sinks(sink_patterns, rhs_ml, var_name, lineno)
@@ -400,10 +422,106 @@ class VulnerabilityLabeler:
         new_ml = self.visit(node.get('value'), pc)
         return new_ml
     
-    def visit_If(self, node: Dict[str, Any], pc: MultiLabel):
+    def visit_If(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
+        # Analyze the condition
+        self.visit(node.get('test'), pc)
+        
+        # Snapshot state before branching
+        start_map = self.labelling.map.copy()
+        start_partial = self.partially_defined.copy()
+        
+        # Then body
+        self.visit(node.get('body'), pc)
+        body_map = self.labelling.map.copy()
+        body_partial = self.partially_defined.copy()
+        
+        # Else body (Restore memory to initial state)
+        self.labelling.map = start_map.copy()
+        self.partially_defined = start_partial.copy()
+        
+        self.visit(node.get('orelse'), pc)
+        else_map = self.labelling.map.copy()
+        else_partial = self.partially_defined.copy()
+        
+        # Merge Paths
+        all_vars = set(body_map.keys()) | set(else_map.keys())
+        final_map = {}
+        final_partial = body_partial.union(else_partial)
+        
+        for var in all_vars:
+            ml_body = body_map.get(var)
+            ml_else = else_map.get(var)
+            
+            if ml_body and ml_else:
+                # If it exists in both, combine taints
+                final_map[var] = ml_body.combine(ml_else)
+            elif ml_body:
+                # If it exists in the If body only, it's partially defined
+                final_map[var] = ml_body
+                final_partial.add(var)
+            elif ml_else:
+                # If it exists in the Else body only, it's partially defined
+                final_map[var] = ml_else
+                final_partial.add(var)
+        
+        self.labelling.map = final_map
+        self.partially_defined = final_partial
+        
         return MultiLabel()
+
+    def visit_While(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
+        self.visit(node.get('test'), pc)
     
-    def visit_While(self, node: Dict[str, Any], pc: MultiLabel):
+        start_map = self.labelling.map.copy()
+        start_partial = self.partially_defined.copy()    
+        current_map = start_map.copy()
+        current_partial = start_partial.copy()
+        
+        # Safety limit to prevent infinite loops
+        max_iterations = 20 
+        
+        for _ in range(max_iterations):
+            # Snapshot state before running body
+            prev_state_repr = str(current_map)
+            
+            self.labelling.map = current_map.copy()
+            self.partially_defined = current_partial.copy()
+            
+            self.visit(node.get('body'), pc)
+            
+            # Capture state after running body
+            body_map = self.labelling.map.copy()
+            body_partial = self.partially_defined.copy()
+            
+            # Current = Previous + Body
+            all_vars = set(current_map.keys()) | set(body_map.keys())
+            new_map = {}
+            new_partial = current_partial.union(body_partial)
+            
+            for var in all_vars:
+                ml_curr = current_map.get(var)
+                ml_body = body_map.get(var)
+                
+                if ml_curr and ml_body:
+                    new_map[var] = ml_curr.combine(ml_body)
+                elif ml_curr:
+                    new_map[var] = ml_curr
+                elif ml_body:
+                    new_map[var] = ml_body
+                    new_partial.add(var)
+            
+            current_map = new_map
+            current_partial = new_partial
+            
+            # Check for Fixed Point (Convergence)
+            if str(current_map) == prev_state_repr:
+                self.log(f"Loop converged after {_ + 1} iterations.")
+                break
+
+        # Apply Final State
+        self.labelling.map = current_map
+        self.partially_defined = current_partial
+        
         return MultiLabel()
 
     # --------------------------------------------------------------------------
