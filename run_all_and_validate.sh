@@ -16,12 +16,12 @@ find "$SLICES_DIR" -type f -name "*.py" | sort | while read -r source_file; do
     if [ -f "$pattern_file" ]; then
         echo "Running: $base"
         
-        python3 py_analyser.py "$source_file" "$pattern_file" $DEBUG_OPT
+        python py_analyser.py "$source_file" "$pattern_file" $DEBUG_OPT
         
         if [ -f "$target_out" ]; then
             if [ -f "$my_out" ]; then
                 echo "Validating..."
-                python3 "$VALIDATOR" -o "$my_out" -t "$target_out"
+                python "$VALIDATOR" -o "$my_out" -t "$target_out"
             else
                 echo "[ERROR] Output file missing: $my_out"
             fi

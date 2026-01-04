@@ -1,0 +1,292 @@
+{
+  "ast_type": "Module",
+  "body": [
+    {
+      "ast_type": "Assign",
+      "targets": [
+        {
+          "ast_type": "Name",
+          "id": "a",
+          "ctx": {
+            "ast_type": "Store"
+          },
+          "lineno": 1,
+          "col_offset": 0,
+          "end_lineno": 1,
+          "end_col_offset": 1
+        }
+      ],
+      "value": {
+        "ast_type": "Call",
+        "func": {
+          "ast_type": "Name",
+          "id": "b",
+          "ctx": {
+            "ast_type": "Load"
+          },
+          "lineno": 1,
+          "col_offset": 4,
+          "end_lineno": 1,
+          "end_col_offset": 5
+        },
+        "args": [
+          {
+            "ast_type": "Constant",
+            "value": "username",
+            "kind": null,
+            "lineno": 1,
+            "col_offset": 6,
+            "end_lineno": 1,
+            "end_col_offset": 16
+          }
+        ],
+        "keywords": [],
+        "lineno": 1,
+        "col_offset": 4,
+        "end_lineno": 1,
+        "end_col_offset": 17
+      },
+      "type_comment": null,
+      "lineno": 1,
+      "col_offset": 0,
+      "end_lineno": 1,
+      "end_col_offset": 17
+    },
+    {
+      "ast_type": "While",
+      "test": {
+        "ast_type": "Compare",
+        "left": {
+          "ast_type": "Name",
+          "id": "e",
+          "ctx": {
+            "ast_type": "Load"
+          },
+          "lineno": 2,
+          "col_offset": 6,
+          "end_lineno": 2,
+          "end_col_offset": 7
+        },
+        "ops": [
+          {
+            "ast_type": "Eq"
+          }
+        ],
+        "comparators": [
+          {
+            "ast_type": "Constant",
+            "value": "",
+            "kind": null,
+            "lineno": 2,
+            "col_offset": 11,
+            "end_lineno": 2,
+            "end_col_offset": 13
+          }
+        ],
+        "lineno": 2,
+        "col_offset": 6,
+        "end_lineno": 2,
+        "end_col_offset": 13
+      },
+      "body": [
+        {
+          "ast_type": "Assign",
+          "targets": [
+            {
+              "ast_type": "Name",
+              "id": "c",
+              "ctx": {
+                "ast_type": "Store"
+              },
+              "lineno": 3,
+              "col_offset": 4,
+              "end_lineno": 3,
+              "end_col_offset": 5
+            }
+          ],
+          "value": {
+            "ast_type": "Call",
+            "func": {
+              "ast_type": "Name",
+              "id": "d",
+              "ctx": {
+                "ast_type": "Load"
+              },
+              "lineno": 3,
+              "col_offset": 8,
+              "end_lineno": 3,
+              "end_col_offset": 9
+            },
+            "args": [
+              {
+                "ast_type": "Name",
+                "id": "a",
+                "ctx": {
+                  "ast_type": "Load"
+                },
+                "lineno": 3,
+                "col_offset": 10,
+                "end_lineno": 3,
+                "end_col_offset": 11
+              }
+            ],
+            "keywords": [],
+            "lineno": 3,
+            "col_offset": 8,
+            "end_lineno": 3,
+            "end_col_offset": 12
+          },
+          "type_comment": null,
+          "lineno": 3,
+          "col_offset": 4,
+          "end_lineno": 3,
+          "end_col_offset": 12
+        },
+        {
+          "ast_type": "Assign",
+          "targets": [
+            {
+              "ast_type": "Name",
+              "id": "e",
+              "ctx": {
+                "ast_type": "Store"
+              },
+              "lineno": 4,
+              "col_offset": 4,
+              "end_lineno": 4,
+              "end_col_offset": 5
+            }
+          ],
+          "value": {
+            "ast_type": "Call",
+            "func": {
+              "ast_type": "Name",
+              "id": "f",
+              "ctx": {
+                "ast_type": "Load"
+              },
+              "lineno": 4,
+              "col_offset": 8,
+              "end_lineno": 4,
+              "end_col_offset": 9
+            },
+            "args": [
+              {
+                "ast_type": "Name",
+                "id": "c",
+                "ctx": {
+                  "ast_type": "Load"
+                },
+                "lineno": 4,
+                "col_offset": 10,
+                "end_lineno": 4,
+                "end_col_offset": 11
+              }
+            ],
+            "keywords": [],
+            "lineno": 4,
+            "col_offset": 8,
+            "end_lineno": 4,
+            "end_col_offset": 12
+          },
+          "type_comment": null,
+          "lineno": 4,
+          "col_offset": 4,
+          "end_lineno": 4,
+          "end_col_offset": 12
+        },
+        {
+          "ast_type": "Assign",
+          "targets": [
+            {
+              "ast_type": "Name",
+              "id": "a",
+              "ctx": {
+                "ast_type": "Store"
+              },
+              "lineno": 5,
+              "col_offset": 4,
+              "end_lineno": 5,
+              "end_col_offset": 5
+            }
+          ],
+          "value": {
+            "ast_type": "Name",
+            "id": "e",
+            "ctx": {
+              "ast_type": "Load"
+            },
+            "lineno": 5,
+            "col_offset": 8,
+            "end_lineno": 5,
+            "end_col_offset": 9
+          },
+          "type_comment": null,
+          "lineno": 5,
+          "col_offset": 4,
+          "end_lineno": 5,
+          "end_col_offset": 9
+        }
+      ],
+      "orelse": [],
+      "lineno": 2,
+      "col_offset": 0,
+      "end_lineno": 5,
+      "end_col_offset": 9
+    },
+    {
+      "ast_type": "Assign",
+      "targets": [
+        {
+          "ast_type": "Name",
+          "id": "g",
+          "ctx": {
+            "ast_type": "Store"
+          },
+          "lineno": 6,
+          "col_offset": 0,
+          "end_lineno": 6,
+          "end_col_offset": 1
+        }
+      ],
+      "value": {
+        "ast_type": "Call",
+        "func": {
+          "ast_type": "Name",
+          "id": "h",
+          "ctx": {
+            "ast_type": "Load"
+          },
+          "lineno": 6,
+          "col_offset": 4,
+          "end_lineno": 6,
+          "end_col_offset": 5
+        },
+        "args": [
+          {
+            "ast_type": "Name",
+            "id": "a",
+            "ctx": {
+              "ast_type": "Load"
+            },
+            "lineno": 6,
+            "col_offset": 6,
+            "end_lineno": 6,
+            "end_col_offset": 7
+          }
+        ],
+        "keywords": [],
+        "lineno": 6,
+        "col_offset": 4,
+        "end_lineno": 6,
+        "end_col_offset": 8
+      },
+      "type_comment": null,
+      "lineno": 6,
+      "col_offset": 0,
+      "end_lineno": 6,
+      "end_col_offset": 8
+    }
+  ],
+  "type_ignores": []
+}
