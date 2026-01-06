@@ -1,0 +1,9 @@
+[
+    {
+        "vulnerability": "Tuple_Taint",
+        "sources": ["c"],
+        "sanitizers": [],
+        "sinks": ["e"],
+        "implicit": "no"
+    }
+]

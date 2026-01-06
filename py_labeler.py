@@ -308,6 +308,8 @@ class VulnerabilityLabeler:
                 return self.visit_Attribute(node, pc)
             case "Subscript":
                 return self.visit_Subscript(node, pc)
+            case "Tuple":
+                return self.visit_Tuple(node, pc)
 
             # --- Statements ---
             case "Expr":
@@ -507,6 +509,13 @@ class VulnerabilityLabeler:
                     new_ml = existing_ml.merge(assign_taint)
                     self.check_sinks(self.policy.get_patterns_for_sink(obj_name), new_ml, obj_name, lineno)
                     self.state.set_multilabel(obj_name, new_ml, keep_partial=is_implicit_creation)
+            
+            elif target['ast_type'] in ('Tuple', 'List'):
+                    for elt in target.get('elts', []):
+                        if elt['ast_type'] == 'Name':
+                            var_name = elt['id']
+                            self.check_sinks(self.policy.get_patterns_for_sink(var_name), merged_ml, var_name, lineno)
+                            self.state.set_multilabel(var_name, merged_ml, keep_partial=False)
         
         return MultiLabel()
 
@@ -560,6 +569,16 @@ class VulnerabilityLabeler:
 
         self.state = accumulated_state
         return MultiLabel()
+    
+    def visit_Tuple(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:        
+        merged_ml = MultiLabel()
+        
+        for elt in node.get('elts', []):
+            elt_ml = self.visit(elt, pc)
+            
+            merged_ml = merged_ml.merge(elt_ml)
+            
+        return merged_ml
 
     # --------------------------------------------------------------------------
     # UTILS

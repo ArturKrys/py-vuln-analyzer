@@ -1,0 +1,19 @@
+[
+    {
+        "vulnerability": "Tuple_Taint_1",
+        "source": [
+            "c",
+            1
+        ],
+        "sink": [
+            "e",
+            4
+        ],
+        "flows": [
+            [
+                "explicit",
+                []
+            ]
+        ]
+    }
+]

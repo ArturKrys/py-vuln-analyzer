@@ -1,0 +1,19 @@
+[
+    {
+        "vulnerability": "Unpacking_Taint_1",
+        "source": [
+            "c",
+            1
+        ],
+        "sink": [
+            "d",
+            3
+        ],
+        "flows": [
+            [
+                "explicit",
+                []
+            ]
+        ]
+    }
+]

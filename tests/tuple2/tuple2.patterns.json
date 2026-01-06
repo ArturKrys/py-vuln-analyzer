@@ -1,0 +1,13 @@
+[
+    {
+        "vulnerability": "Unpacking_Taint",
+        "sources": [
+            "c"
+        ],
+        "sanitizers": [],
+        "sinks": [
+            "d"
+        ],
+        "implicit": "no"
+    }
+]
