@@ -1,0 +1,9 @@
+[
+    {
+        "vulnerability": "Scope3",
+        "sources": ["source"],
+        "sanitizers": [],
+        "sinks": ["sink"],
+        "implicit": "no"
+    }
+]

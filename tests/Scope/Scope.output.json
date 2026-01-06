@@ -1,0 +1,10 @@
+[
+    {
+        "vulnerability": "Scope_1",
+        "source": ["source", 1],
+        "sink": ["sink", 8],
+        "flows": [
+            ["explicit", []]
+        ]
+    }
+]

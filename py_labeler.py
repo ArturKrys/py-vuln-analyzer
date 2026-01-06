@@ -253,8 +253,9 @@ class MultiLabelling:
 
 """
     Class VulnerabilityLabeler is the execution engine of the static taint analysis. It implements a Visitor pattern
-        to traverse the AST of the target program. A MultiLabelling object is used to track the global state and path
-        conditions are used to detect implicit
+        to traverse the AST of the target program. A List of MultiLabelling objects is used to track different scopes.
+        Each MultiLabelling object tracks the global state of the scope being analyzed and path conditions are used
+        to detect implicit flows.
 
     analyze: The entry point that begins the recursive traversal of the AST root.
     visit: A recursive function that calls an AST node's handler function.
@@ -266,7 +267,15 @@ class VulnerabilityLabeler:
         self.policy = Policy(vuln_data)
         self.vulnerabilities = Vulnerabilities()
         self.debug = debug
-        self.state = MultiLabelling()
+        self.scope_stack: List[MultiLabelling] = [MultiLabelling()]
+
+    @property
+    def state(self) -> MultiLabelling:
+        return self.scope_stack[-1]
+    
+    @state.setter
+    def state(self, value: MultiLabelling):
+        self.scope_stack[-1] = value
 
     def log(self, message: str):
         if self.debug:
@@ -321,6 +330,9 @@ class VulnerabilityLabeler:
             case "While":
                 return self.visit_While(node, pc)
 
+            case "FunctionDef":
+                return self.visit_FunctionDef(node,pc)
+
             # --- Default ---
             case _:
                 print("Error: Unknown node type")
@@ -341,7 +353,21 @@ class VulnerabilityLabeler:
         self.log(f"[VISITING NAME] '{var_name}' [line {lineno}]")
 
         if ctx == 'Load':
-            result_ml = self.state.get_multilabel(var_name)
+            result_ml = MultiLabel()
+            found_in_memory = False
+
+            # Iterate from the most local to the global scope to search for the var_name
+            for scope in reversed(self.scope_stack):
+                if var_name in scope.map:
+                    result_ml = result_ml.merge(scope.get_multilabel(var_name))
+                    found_in_memory = True
+                    
+                    # Check if it's partial in this specific scope
+                    if var_name in scope.partially_defined:
+                        self.log(f"[PARTIAL HIT] '{var_name}' is partially defined in scope")
+                        for p in self.policy.patterns:
+                            result_ml.add_source(p.name, var_name, lineno)
+                    break
 
             for p in self.policy.get_patterns_for_sanitizer(var_name):
                 self.log(f"[SANITIZER ADDED] '{var_name}', pattern '{p.name}' [line {lineno}]")
@@ -351,20 +377,11 @@ class VulnerabilityLabeler:
                 self.log(f"[SOURCE ADDED] '{var_name}', pattern '{p.name}' [line {lineno}]")
                 result_ml.add_source(p.name, var_name, lineno)
 
-            is_unknown = var_name not in self.state.map
-            is_partial = var_name in self.state.partially_defined
-
-            if is_unknown:
+            # If var_name is unknown, it's treated as a universal source
+            if not found_in_memory:
                 self.log(f"Variable '{var_name}' treated as source (Unknown)")
                 for p in self.policy.patterns:
-                    self.log(f"[SOURCE ADDED] '{var_name}', pattern '{p.name}' [line {lineno}]")
                     result_ml.add_source(p.name, var_name, lineno)
-            if is_partial:
-                self.log(f"Variable '{var_name}' treated as source (Partial)")
-                for p in self.policy.patterns:
-                    self.log(f"[SOURCE ADDED] '{var_name}', pattern '{p.name}' [line {lineno}]")
-                    result_ml.add_source(p.name, var_name, lineno)
-            
 
             return result_ml
         
@@ -449,7 +466,17 @@ class VulnerabilityLabeler:
         slice_taint = self.visit(node.get('slice'), pc)
         return obj_taint.merge(slice_taint)
 
-    # TODO: Add visit_List, visit_Tuple, visit_Dict, more?
+    def visit_Tuple(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:        
+        self.log(f"[VISITING TUPLE] [line {node.get('lineno', 0)}]")
+        merged_ml = MultiLabel()
+        
+        for elt in node.get('elts', []):
+            elt_ml = self.visit(elt, pc)
+            merged_ml = merged_ml.merge(elt_ml)
+            
+        return merged_ml
+    
+    # TODO: Add visit_List, visit_Dict, more?
 
     # --------------------------------------------------------------------------
     # STATEMENTS
@@ -570,15 +597,20 @@ class VulnerabilityLabeler:
         self.state = accumulated_state
         return MultiLabel()
     
-    def visit_Tuple(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:        
-        merged_ml = MultiLabel()
-        
-        for elt in node.get('elts', []):
-            elt_ml = self.visit(elt, pc)
-            
-            merged_ml = merged_ml.merge(elt_ml)
-            
-        return merged_ml
+    def visit_FunctionDef(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
+        func_name = node.get('name')
+        self.log(f"[SCOPE PUSH] Entering function '{func_name}'")
+
+        # Create an empty local scope so as not to interfere with the global scope
+        self.scope_stack.append(MultiLabelling())
+
+        for stmt in node.get('body', []):
+            self.visit(stmt, pc)
+
+        self.scope_stack.pop()
+        self.log(f"[SCOPE POP] Exiting function '{func_name}'")
+
+        return MultiLabel()
 
     # --------------------------------------------------------------------------
     # UTILS

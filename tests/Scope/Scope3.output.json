@@ -1,0 +1,14 @@
+[
+    {
+        "vulnerability": "Scope3_1",
+        "source": ["source", 2],
+        "sink": ["sink", 3],
+        "flows": [["explicit", []]]
+    },
+    {
+        "vulnerability": "Scope3_2",
+        "source": ["temp", 6], 
+        "sink": ["sink", 6],
+        "flows": [["explicit", []]] 
+    }
+]
