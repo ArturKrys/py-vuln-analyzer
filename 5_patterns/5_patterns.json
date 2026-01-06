@@ -1,0 +1,37 @@
+[
+  {
+    "vulnerability": "SQL Injection",
+    "sources": ["GET", "POST", "COOKIES"],
+    "sanitizers": ["escape_string"],
+    "sinks": ["raw"],
+    "implicit": "no"
+  },
+  {
+    "vulnerability": "Reflected XSS",
+    "sources": ["GET", "POST", "META"],
+    "sanitizers": ["strip_tags"],
+    "sinks": ["HttpResponse"],
+    "implicit": "no"
+  },
+  {
+    "vulnerability": "Command Injection",
+    "sources": ["argv"],
+    "sanitizers": ["quote"],
+    "sinks": ["system", "popen"],
+    "implicit": "no"
+  },
+  {
+    "vulnerability": "Path Traversal",
+    "sources": ["files", "args"],
+    "sanitizers": ["secure_filename", "basename"],
+    "sinks": ["open", "send_file"],
+    "implicit": "no"
+  },
+  {
+    "vulnerability": "Unsafe Deserialization",
+    "sources": ["recv", "base64_decode"],
+    "sanitizers": [],
+    "sinks": ["loads"],
+    "implicit": "no"
+  }
+]
