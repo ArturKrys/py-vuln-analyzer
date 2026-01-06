@@ -1,46 +1,79 @@
 from __future__ import annotations
-import json
 import sys
-from typing import List, Dict, Any, Optional, Set, Tuple
+from typing import List, Dict, Any, Set, Tuple
 
 # =============================================================================
 # 1. CORE DATA STRUCTURES
 # =============================================================================
 
+"""
+    Class Pattern represents each vulnerability pattern given to the program using a JSON.
+"""
 class Pattern:
     def __init__(self, name: str, sources: List[str], sanitizers: List[str], sinks: List[str], implicit: bool = False):
-        self.name = name
-        self.sources = set(sources)
-        self.sanitizers = set(sanitizers)
-        self.sinks = set(sinks)
-        self.implicit = implicit
+        self._name = name
+        self._sources = set(sources)
+        self._sanitizers = set(sanitizers)
+        self._sinks = set(sinks)
+        self._implicit = implicit
+    
+    @property
+    def name(self) -> str:
+        return self._name
 
+    @property
+    def implicit(self) -> bool:
+        return self._implicit
+
+    # Returns True if the given name is a source for this pattern
+    def is_source(self, name: str) -> bool:
+        return name in self._sources
+
+    # Returns True if the given name is a sanitizer for this pattern
+    def is_sanitizer(self, name: str) -> bool:
+        return name in self._sanitizers
+
+    # Returns True if the given name is a sink for this pattern
+    def is_sink(self, name: str) -> bool:
+        return name in self._sinks
+
+"""
+    Class Label represents the integrity of identified flows. It mainly of a 3-item tuple set
+        where each flow is represented with (source, [sanitizers], is_implicit).
+    Helper functions allow adding sources, appending sanitizers to existing flows, and merging labels from different execution paths
+"""
 class Label:
     def __init__(self):
-        # Each Item is: ( (Source_Name, Source_Line), (Sanitizer_1, Sanitizer_2, ...) )
-        self.taints: Set[Tuple[Tuple[str, int], Tuple[Tuple[str, int], ...]]] = set()
+        self.taints: Set[Tuple[Tuple[str, int], Tuple[Tuple[str, int], ...], bool]] = set()
 
-    def add_source(self, name: str, line: int):
-        # Add a new source with an empty sanitizer chain
-        self.taints.add(((name, line), ()))
+    def add_source_to_label(self, name: str, line: int):
+        self.taints.add(((name, line), (), False))
 
     def add_sanitizer(self, name: str, line: int):
-        # Append this sanitizer to ALL existing flows in this label
         new_taints = set()
         sanitizer = (name, line)
-        for source, chain in self.taints:
-            # Create a new chain with the new sanitizer appended
-            new_taints.add((source, chain + (sanitizer,)))
+
+        for source, chain, implicit in self.taints:
+            if sanitizer not in chain:
+                new_taints.add((source, chain + (sanitizer,), implicit))
+            else:
+                new_taints.add((source, chain, implicit))
+
         self.taints = new_taints
+    
+    def make_implicit(self) -> Label:
+        new_label = Label()
+        for src, chain, _ in self.taints:
+            new_label.taints.add((src, chain, True))
+        return new_label
     
     def copy(self) -> Label:
         new_label = Label()
         new_label.taints = self.taints.copy()
         return new_label
 
-    def combine(self, other: Label) -> Label:
+    def merge(self, other: Label) -> Label:
         new_label = self.copy()
-        # Union of flows: This preserves distinct paths (one sanitized, one not)
         new_label.taints.update(other.taints)
         return new_label
     
@@ -55,6 +88,12 @@ class Label:
     def __repr__(self):
         return f"Label({list(self.taints)})"
 
+"""
+    Class MultiLabel allows multiple vulnerabilities to be tracked simultaneously. It's a dictionary
+        which maps a pattern name to the Label associated with that pattern.
+    Helper functions allow adding sources or sanitizers to specific patterns and merging MultiLabels
+        from different execution branches, for example merging the results of `if` and `else` blocks.
+"""
 class MultiLabel:
     def __init__(self):
         self.labels: Dict[str, Label] = {}
@@ -65,29 +104,36 @@ class MultiLabel:
         return self.labels[pattern_name]
 
     def add_source(self, pattern_name: str, source_name: str, line: int):
-        self.get_label(pattern_name).add_source(source_name, line)
+        self.get_label(pattern_name).add_source_to_label(source_name, line)
 
     def add_sanitizer(self, pattern_name: str, sanitizer_name: str, line: int):
         if pattern_name in self.labels:
             self.labels[pattern_name].add_sanitizer(sanitizer_name, line)
 
-    def combine(self, other: MultiLabel) -> MultiLabel:
+    def check_if_exists_by_pattern(self, pattern_name: str) -> bool:
+        return pattern_name in self.labels
+
+    def merge(self, other: MultiLabel) -> MultiLabel:
         new_ml = MultiLabel()
         all_patterns = set(self.labels.keys()) | set(other.labels.keys())
         for p in all_patterns:
             l1 = self.labels.get(p)
             l2 = other.labels.get(p)
             if l1 and l2:
-                new_ml.labels[p] = l1.combine(l2)
+                new_ml.labels[p] = l1.merge(l2)
             elif l1:
                 new_ml.labels[p] = l1.copy()
             elif l2:
                 new_ml.labels[p] = l2.copy()
         return new_ml
-    
-    def __repr__(self):
-        return f"MultiLabel({self.labels})"
 
+"""
+    Class Policy represents the whole set of vulnerability patterns which come in the patterns JSON.
+    Some getter functions were implemented for easier access.
+
+    get_implicit_taints: Iterates through the given path condition and for every vulnerability 
+        pattern that supports implicit tracking, converts all associated flows into implicit flows.
+"""
 class Policy:
     def __init__(self, patterns_data: List[Dict]):
         self.patterns: List[Pattern] = []
@@ -99,38 +145,41 @@ class Policy:
                 p['sinks'],
                 p.get('implicit') == 'yes'
             ))
+        self.pattern_map = {p.name: p for p in self.patterns}
+
+    def get_implicit_taints(self, pc: MultiLabel) -> MultiLabel:
+        implicit_ml = MultiLabel()
+        for pattern_name, label in pc.labels.items():
+            pattern_def = self.pattern_map.get(pattern_name)
+            
+            if pattern_def and pattern_def.implicit:
+                implicit_ml.labels[pattern_name] = label.make_implicit()
+                
+        return implicit_ml
 
     def get_patterns_for_source(self, name: str) -> List[Pattern]:
-        return [p for p in self.patterns if name in p.sources]
+        return [p for p in self.patterns if p.is_source(name)]
 
     def get_patterns_for_sanitizer(self, name: str) -> List[Pattern]:
-        return [p for p in self.patterns if name in p.sanitizers]
+        return [p for p in self.patterns if p.is_sanitizer(name)]
 
     def get_patterns_for_sink(self, name: str) -> List[Pattern]:
-        return [p for p in self.patterns if name in p.sinks]
+        return [p for p in self.patterns if p.is_sink(name)]
 
-class MultiLabelling:
-    def __init__(self):
-        self.map: Dict[str, MultiLabel] = {}
-
-    def get_multilabel(self, var_name: str) -> MultiLabel:
-        return self.map.get(var_name, MultiLabel())
-
-    def set_multilabel(self, var_name: str, multilabel: MultiLabel):
-        self.map[var_name] = multilabel
-    
-    def __repr__(self):
-        return str(self.map)
-
+"""
+    Class Vulnerabilities is used to store every vulnerability detected during the analysis and report it.
+    The report() function records a new flow and if a vulnerability with the same pattern, source, and sink already 
+        exists, the flow is appended to that entry's list. Otherwise, a new entry is created.
+"""
 class Vulnerabilities:
     def __init__(self):
         self.detected: List[Dict[str, Any]] = []
         self.last_num: Dict[str, int] = {}
 
-    def report(self, pattern: Pattern, source: Tuple[str, int], sink: Tuple[str, int], sanitizers: List[Tuple[str, int]]):
-        new_flow = ["explicit", [list(s) for s in sanitizers]]
+    def report(self, pattern: Pattern, source: Tuple[str, int], sink: Tuple[str, int], sanitizers: List[Tuple[str, int]], implicit: bool = False):
+        flow_type = "implicit" if implicit else "explicit"
+        new_flow = [flow_type, [list(s) for s in sanitizers]]
 
-        # Check if this vulnerability already exists
         found_entry = None
         for entry in self.detected:
             if (entry['vulnerability'].startswith(pattern.name + "_") and 
@@ -140,184 +189,376 @@ class Vulnerabilities:
                 break
         
         if found_entry:
-            # EXISTING VULNERABILITY: Do NOT increment last_num
             if new_flow not in found_entry['flows']:
                 found_entry['flows'].append(new_flow)
         else:
-            # NEW VULNERABILITY: This is where the logic belongs
-            
-            # 2. Check and Initialize if it's the first time we see this Pattern
             if pattern.name not in self.last_num:
                 self.last_num[pattern.name] = 1
             
             entry = {
-                # Use the current number
                 "vulnerability": f"{pattern.name}_{self.last_num[pattern.name]}",
                 "source": list(source),
                 "sink": list(sink),
                 "flows": [new_flow]
             }
             self.detected.append(entry)
-            
-            # 3. Increment for the next one
             self.last_num[pattern.name] += 1
 
+"""
+    Class MultiLabelling represents the symbolic memory of the program. It maps variable names to their current
+        taint status (MultiLabel) and tracks variables that are only partially defined.
+"""
+class MultiLabelling:
+    def __init__(self, existing_map=None, existing_partials=None):
+        self.map: Dict[str, MultiLabel] = existing_map.copy() if existing_map else {}
+        self.partially_defined: Set[str] = existing_partials.copy() if existing_partials else set()
+
+    def copy(self) -> MultiLabelling:
+        return MultiLabelling(self.map, self.partially_defined)
+
+    def get_multilabel(self, var_name: str) -> MultiLabel:
+        ml = self.map.get(var_name, MultiLabel())
+        return ml.merge(MultiLabel()) 
+
+    def set_multilabel(self, var_name: str, ml: MultiLabel, keep_partial: bool = False):
+        self.map[var_name] = ml
+        if not keep_partial:
+            if var_name in self.partially_defined:
+                self.partially_defined.remove(var_name)
+        else:
+            self.partially_defined.add(var_name)
+
+    def merge(self, other: MultiLabelling) -> MultiLabelling:
+        new_state = MultiLabelling()
+        new_state.partially_defined = self.partially_defined.union(other.partially_defined)
+        
+        all_vars = set(self.map.keys()) | set(other.map.keys())
+        for var in all_vars:
+            ml_self = self.map.get(var)
+            ml_other = other.map.get(var)
+            
+            if ml_self and ml_other:
+                new_state.map[var] = ml_self.merge(ml_other)
+            elif ml_self:
+                new_state.map[var] = ml_self
+                new_state.partially_defined.add(var)
+            elif ml_other:
+                new_state.map[var] = ml_other
+                new_state.partially_defined.add(var)
+        return new_state
 
 # =============================================================================
-# 2. LOGIC & TRAVERSAL
+# 2. LOGIC
 # =============================================================================
 
+"""
+    Class VulnerabilityLabeler is the execution engine of the static taint analysis. It implements a Visitor pattern
+        to traverse the AST of the target program. A MultiLabelling object is used to track the global state and path
+        conditions are used to detect implicit
+
+    analyze: The entry point that begins the recursive traversal of the AST root.
+    visit: A recursive function that calls an AST node's handler function.
+    check_sinks: A utility function that compares the taints in a MultiLabel against the sinks defined in the 
+        policy to identify and report vulnerabilities.
+"""
 class VulnerabilityLabeler:
     def __init__(self, vuln_data: List[Dict[str, Any]], debug: bool = False):
         self.policy = Policy(vuln_data)
         self.vulnerabilities = Vulnerabilities()
         self.debug = debug
+        self.state = MultiLabelling()
 
     def log(self, message: str):
         if self.debug:
             print(f"[DEBUG] {message}", file=sys.stderr)
 
     def analyze(self, ast_root: Dict[str, Any]):
-        initial_labelling = MultiLabelling()
         initial_pc = MultiLabel()
-        self.visit(ast_root, initial_labelling, initial_pc)
+        ast_root = ast_root.get('body')
+        self.visit(ast_root, initial_pc)
 
-    def visit(self, node: Any, labelling: MultiLabelling, pc: MultiLabel) -> MultiLabel:
+    def visit(self, node: Any, pc: MultiLabel) -> MultiLabel:
         if isinstance(node, list):
             for item in node:
-                self.visit(item, labelling, pc)
+                self.visit(item, pc)
             return MultiLabel()
 
         if not isinstance(node, dict) or 'ast_type' not in node:
             return MultiLabel()
 
         node_type = node['ast_type']
-        method_name = f"visit_{node_type}"
-        visitor = getattr(self, method_name, self.generic_visit)
-        
-        # self.log(f"Visiting {node_type} at line {node.get('lineno', '?')}")
-        return visitor(node, labelling, pc)
+      
+        match node_type:
+            # --- Expressions ---
+            case "Constant":
+                return self.visit_Constant(node, pc)
+            case "Name":
+                return self.visit_Name(node, pc)
+            case "BinOp":
+                return self.visit_BinOp(node, pc)
+            case "UnaryOp":
+                return self.visit_UnaryOp(node, pc)
+            case "BoolOp":
+                return self.visit_BoolOp(node, pc)
+            case "Compare":
+                return self.visit_Compare(node, pc)
+            case "Call":
+                return self.visit_Call(node, pc)
+            case "Attribute":
+                return self.visit_Attribute(node, pc)
+            case "Subscript":
+                return self.visit_Subscript(node, pc)
 
-    def generic_visit(self, node: Dict[str, Any], labelling: MultiLabelling, pc: MultiLabel) -> MultiLabel:
-        result = MultiLabel()
-        for key, value in node.items():
-            if key == 'ast_type': continue
-            if isinstance(value, (dict, list)):
-                child_res = self.visit(value, labelling, pc)
-                result = result.combine(child_res)
-        return result
+            # --- Statements ---
+            case "Expr":
+                return self.visit_Expr(node, pc)
+            case "Assign":
+                return self.visit_Assign(node, pc)
+            case "If":
+                return self.visit_If(node, pc)
+            case "While":
+                return self.visit_While(node, pc)
+
+            # --- Default ---
+            case _:
+                print("Error: Unknown node type")
 
     # --------------------------------------------------------------------------
     # EXPRESSIONS
     # --------------------------------------------------------------------------
 
-    def visit_Name(self, node: Dict[str, Any], labelling: MultiLabelling, pc: MultiLabel) -> MultiLabel:
+    def visit_Constant(self, node: Dict[str, Any], pc: MultiLabel)  -> MultiLabel:
+        self.log(f"[VISITING CONSTANT] '{node.get('value')}' [line {node.get('lineno', 0)}]")
+        return MultiLabel()
+    
+    def visit_Name(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
         var_name = node.get('id')
         ctx = node.get('ctx', {}).get('ast_type')
         lineno = node.get('lineno', 0)
+        
+        self.log(f"[VISITING NAME] '{var_name}' [line {lineno}]")
 
         if ctx == 'Load':
-            # 1. Start with what we know about this variable from memory
-            existing_ml = labelling.get_multilabel(var_name)
-            
-            # We must COPY existing ML because we might add new source info 
-            # specific to this usage location, without mutating the memory state itself
-            result_ml = existing_ml.combine(MultiLabel())
+            result_ml = self.state.get_multilabel(var_name)
 
-            # 2. Check if this variable acts as a Source (defined in patterns)
-            # e.g., if 'c' is in sources, merely reading 'c' generates taint
-            source_patterns = self.policy.get_patterns_for_source(var_name)
-            for p in source_patterns:
-                self.log(f"Variable '{var_name}' acts as source for {p.name}")
+            for p in self.policy.get_patterns_for_sanitizer(var_name):
+                self.log(f"[SANITIZER ADDED] '{var_name}', pattern '{p.name}' [line {lineno}]")
+                result_ml.add_sanitizer(p.name, var_name, lineno)
+
+            for p in self.policy.get_patterns_for_source(var_name):
+                self.log(f"[SOURCE ADDED] '{var_name}', pattern '{p.name}' [line {lineno}]")
                 result_ml.add_source(p.name, var_name, lineno)
 
-            # 3. Handle Uninstantiated Variables (Implicit Sources)
-            # If variable is not in memory and not a builtin, treat as generic source
-            if var_name not in labelling.map and var_name not in ['True', 'False', 'None', 'print']:
-                self.log(f"Uninstantiated variable '{var_name}' treated as generic source")
+            is_unknown = var_name not in self.state.map
+            is_partial = var_name in self.state.partially_defined
+
+            if is_unknown:
+                self.log(f"Variable '{var_name}' treated as source (Unknown)")
                 for p in self.policy.patterns:
+                    self.log(f"[SOURCE ADDED] '{var_name}', pattern '{p.name}' [line {lineno}]")
                     result_ml.add_source(p.name, var_name, lineno)
+            if is_partial:
+                self.log(f"Variable '{var_name}' treated as source (Partial)")
+                for p in self.policy.patterns:
+                    self.log(f"[SOURCE ADDED] '{var_name}', pattern '{p.name}' [line {lineno}]")
+                    result_ml.add_source(p.name, var_name, lineno)
+            
 
             return result_ml
+        
+        return pc
+
+    def visit_BinOp(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
+        self.log(f"[VISITING BINARY OPERATION] [line {node.get('lineno', 0)}]")
+        
+        left = self.visit(node.get('left'), pc)
+        right = self.visit(node.get('right'), pc)
+        return left.merge(right)
+
+    def visit_UnaryOp(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
+        self.log(f"[VISITING UNARY OPERATION] [line {node.get('lineno', 0)}]")
+        return self.visit(node.get('operand'), pc)
+
+    def visit_BoolOp(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
+        self.log(f"[VISITING BOOLEAN OPERATION] [line {node.get('lineno', 0)}]")
+        
+        merged_ml = MultiLabel()
+        for value in node.get('values', []):
+            val_ml = self.visit(value, pc)
+            merged_ml = merged_ml.merge(val_ml)
+        return merged_ml
+
+    def visit_Compare(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
+        self.log(f"[VISITING COMPARE] [line {node.get('lineno', 0)}]")
+        # Visit Left Operand
+        merged_ml = self.visit(node.get('left'), pc)
+        # Visit all Comparators
+        for comparator in node.get('comparators', []):
+            comp_ml = self.visit(comparator, pc)
+            merged_ml = merged_ml.merge(comp_ml)
             
-        return MultiLabel()
+        return merged_ml
 
-    def visit_BinOp(self, node: Dict[str, Any], labelling: MultiLabelling, pc: MultiLabel) -> MultiLabel:
-        left = self.visit(node.get('left'), labelling, pc)
-        right = self.visit(node.get('right'), labelling, pc)
-        return left.combine(right)
-
-    def visit_Call(self, node: Dict[str, Any], labelling: MultiLabelling, pc: MultiLabel) -> MultiLabel:
+    def visit_Call(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
         func_node = node.get('func')
         func_name = self._get_name(func_node)
         lineno = func_node.get('lineno', 0)
 
-        self.log(f"Analyzing call to '{func_name}'")
+        self.log(f"[VISITING CALL] '{func_name}' [line {node.get('lineno', 0)}]")
 
-        # 1. Analyze Arguments
+        # Calculate Argument Taint
         args_ml = MultiLabel()
         for arg in node.get('args', []):
-            arg_ml = self.visit(arg, labelling, pc)
-            args_ml = args_ml.combine(arg_ml)
+            arg_ml = self.visit(arg, pc)
+            args_ml = args_ml.merge(arg_ml)
 
-        # 2. Check Sinks (Function Calls)
+        if func_node['ast_type'] == 'Attribute':
+            obj_taint = self.visit(func_node.get('value'), pc)
+            args_ml = args_ml.merge(obj_taint)
+
+        # Check Sinks (Arguments and Implicit Context)
         sink_patterns = self.policy.get_patterns_for_sink(func_name)
-        for p in sink_patterns:
-            label = args_ml.labels.get(p.name)
-            if label:
-                for src, san_chain in label.taints:
-                    self.log(f"!! Vulnerability found: Call Sink '{func_name}' with Source {src}")
-                    self.vulnerabilities.report(p, src, (func_name, lineno), list(san_chain))
+        implicit_taint = self.policy.get_implicit_taints(pc)
+        sink_check_taint = args_ml.merge(implicit_taint)
+        
+        self.check_sinks(sink_patterns, sink_check_taint, func_name, lineno)
+        result_ml = args_ml.merge(implicit_taint) 
 
-        # 3. Handle Return Value
-        result_ml = args_ml.combine(MultiLabel()) 
-
-        # Source Function
         source_patterns = self.policy.get_patterns_for_source(func_name)
         for p in source_patterns:
+            self.log(f"[SOURCE ADDED] '{func_name}', pattern '{p.name}' [line {lineno}]")
             result_ml.add_source(p.name, func_name, lineno)
 
-        # Sanitizer Function
         sanitizer_patterns = self.policy.get_patterns_for_sanitizer(func_name)
         for p in sanitizer_patterns:
+            self.log(f"[SANITIZER ADDED] '{func_name}', pattern '{p.name}' [line {lineno}]")
             result_ml.add_sanitizer(p.name, func_name, lineno)
             
         return result_ml
+
+    def visit_Attribute(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
+        self.log(f"[VISITING ATTRIBUTE] [line {node.get('lineno', 0)}]")
+        obj_taint = self.visit(node.get('value'), pc)
+        return obj_taint
+
+    def visit_Subscript(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
+        self.log(f"[VISITING SUBSCRIPT] [line {node.get('lineno', 0)}]")
+        obj_taint = self.visit(node.get('value'), pc)
+        slice_taint = self.visit(node.get('slice'), pc)
+        return obj_taint.merge(slice_taint)
+
+    # TODO: Add visit_List, visit_Tuple, visit_Dict, more?
 
     # --------------------------------------------------------------------------
     # STATEMENTS
     # --------------------------------------------------------------------------
 
-    def visit_Assign(self, node: Dict[str, Any], labelling: MultiLabelling, pc: MultiLabel):
+    def visit_Assign(self, node: Dict[str, Any], pc: MultiLabel):
         lineno = node.get('lineno', 0)
         
-        # 1. Evaluate RHS (Right Hand Side)
-        rhs_ml = self.visit(node.get('value'), labelling, pc)
+        # Evaluate RHS and Implicit Context
+        rhs_ml = self.visit(node.get('value'), pc)
+        implicit_taint = self.policy.get_implicit_taints(pc)
+        merged_ml = rhs_ml.merge(implicit_taint)
         
-        # 2. Check and Update LHS (Left Hand Side)
-        for target in node.get('targets', []):
+        for target in node.get('targets', []):                
+            # Standard Assignment
             if target['ast_type'] == 'Name':
                 var_name = target['id']
-                
-                # CHECK: Is the variable being assigned to a SINK?
-                # e.g., d = c, where 'd' is in sinks
-                sink_patterns = self.policy.get_patterns_for_sink(var_name)
-                for p in sink_patterns:
-                    # Check if RHS has taint for this pattern
-                    label = rhs_ml.labels.get(p.name)
-                    if label:
-                        for src, san_chain in label.taints:
-                            self.log(f"!! Vulnerability found: Variable Sink '{var_name}' with Source {src}")
-                            self.vulnerabilities.report(p, src, (var_name, lineno), list(san_chain))
 
-                # UPDATE: Propagate taint to variable
-                labelling.set_multilabel(var_name, rhs_ml)
-                self.log(f"Assigned taint to '{var_name}': {rhs_ml}")
+                self.log(f"[VISITING STANDARD ASSIGN] '{var_name}' [line {lineno}]")
+
+                self.check_sinks(self.policy.get_patterns_for_sink(var_name), merged_ml, var_name, lineno)
+                self.state.set_multilabel(var_name, merged_ml, keep_partial=False)
+
+            elif target['ast_type'] == 'Attribute':
+                obj_node = target.get('value')
+                attr_name = target.get('attr')
+                
+                if obj_node['ast_type'] == 'Name':
+                    obj_name = obj_node['id']
+                    self.log(f"[VISITING ATTRIBUTE ASSIGN] '{obj_name}.{attr_name}' [line {lineno}]")
+
+                    is_implicit_creation = (obj_name not in self.state.map) or (obj_name in self.state.partially_defined)
+                    existing_ml = self.get_existing_ml(obj_name, obj_node, pc)
+                    new_ml = existing_ml.merge(merged_ml)
+
+                    # Check Sinks for object and attribute
+                    self.check_sinks(self.policy.get_patterns_for_sink(obj_name), new_ml, obj_name, lineno)
+                    self.check_sinks(self.policy.get_patterns_for_sink(attr_name), merged_ml, attr_name, lineno)
+
+                    self.state.set_multilabel(obj_name, new_ml, keep_partial=is_implicit_creation)
+
+            elif target['ast_type'] == 'Subscript':
+                obj_node = target.get('value')
+                slice_node = target.get('slice')
+                
+                idx_taint = self.visit(slice_node, pc)
+                assign_taint = merged_ml.merge(idx_taint)
+
+                if obj_node['ast_type'] == 'Name':
+                    obj_name = obj_node['id']
+                    self.log(f"[VISITING SUBSCRIPT ASSIGN] '{obj_name}[{slice_node}]' [line {lineno}]")
+
+                    is_implicit_creation = (obj_name not in self.state.map) or (obj_name in self.state.partially_defined)
+                    existing_ml = self.get_existing_ml(obj_name, obj_node, pc)
+                    
+                    # Merge index taint into the object
+                    new_ml = existing_ml.merge(assign_taint)
+                    self.check_sinks(self.policy.get_patterns_for_sink(obj_name), new_ml, obj_name, lineno)
+                    self.state.set_multilabel(obj_name, new_ml, keep_partial=is_implicit_creation)
         
         return MultiLabel()
 
-    def visit_Expr(self, node: Dict[str, Any], labelling: MultiLabelling, pc: MultiLabel):
-        self.visit(node.get('value'), labelling, pc)
+    def visit_Expr(self, node: Dict[str, Any], pc: MultiLabel):
+        self.log(f"[VISITING EXPRESSION] [line {node.get('lineno', 0)}]")
+        new_ml = self.visit(node.get('value'), pc)
+        return new_ml
+    
+    def visit_If(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
+        self.log(f"[VISITING IF] [line {node.get('lineno', 0)}]")
+        
+        cond_taint = self.visit(node.get('test'), pc)
+        new_pc = pc.merge(cond_taint)
+        
+        initial_state = self.state.copy()
+        
+        self.visit(node.get('body'), new_pc)
+        body_state = self.state
+        
+        self.state = initial_state.copy()
+        self.visit(node.get('orelse'), new_pc)
+        else_state = self.state
+        
+        self.state = body_state.merge(else_state)
+        
+        return MultiLabel()
+
+    def visit_While(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
+        accumulated_state = self.state.copy()
+        
+        self.log(f"[VISITING WHILE] [line {node.get('lineno', 0)}]")
+        max_iterations = 50
+
+        for _ in range(max_iterations):
+            prev_state_repr = str(accumulated_state)
+            
+            # Reset the analyzer state to the accumulated state for the current iteration
+            self.state = accumulated_state.copy()
+            
+            # Reevaluate the condition inside the loop
+            cond_taint = self.visit(node.get('test'), pc)
+            loop_pc = pc.merge(cond_taint)
+            self.visit(node.get('body'), loop_pc)
+            
+            # Merge the state resulting from the body into the accumulator
+            after_body_state = self.state
+            accumulated_state = accumulated_state.merge(after_body_state)
+            
+            if str(accumulated_state) == prev_state_repr:
+                break
+
+        self.state = accumulated_state
         return MultiLabel()
 
     # --------------------------------------------------------------------------
@@ -328,5 +569,22 @@ class VulnerabilityLabeler:
         if node['ast_type'] == 'Name':
             return node['id']
         if node['ast_type'] == 'Attribute':
-            return node['attr'] # simplified for basics
+            return node['attr']
         return "unknown"
+    
+    # This is where the we check to see if the sources of a multilabel collide with the sinks of a given pattern
+    def check_sinks(self, sink_patterns: list, ml: MultiLabel, var_name: str, lineno: int):
+        for p in sink_patterns:
+            if ml.check_if_exists_by_pattern(p.name):
+                label = ml.get_label(p.name)
+                for src, san_chain, is_implicit in label.taints:
+                    self.vulnerabilities.report(p, src, (var_name, lineno), list(san_chain), is_implicit)
+    
+    def get_existing_ml(self, var: str, node: dict, pc: MultiLabel) -> MultiLabel:
+        if var not in self.state.map and var != 'self':
+            res = MultiLabel()
+            for p in self.policy.get_patterns_for_source(var):
+                res.get_label(p.name).add_source_to_label(var, node.get('lineno', 0))
+            self.state.partially_defined.add(var)
+            return res
+        return self.visit(node, pc)

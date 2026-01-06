@@ -1,0 +1,9 @@
+[
+    {
+        "vulnerability": "Overwrite_Check",
+        "sources": ["get_input"],
+        "sanitizers": [],
+        "sinks": ["log"],
+        "implicit": "no"
+    }
+]

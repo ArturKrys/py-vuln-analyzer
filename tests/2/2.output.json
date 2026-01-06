@@ -1,0 +1,10 @@
+[
+    {
+        "vulnerability": "Data_Leak_1",
+        "source": ["source", 1],
+        "sink": ["send", 4],
+        "flows": [
+            ["explicit", []]
+        ]
+    }
+]
