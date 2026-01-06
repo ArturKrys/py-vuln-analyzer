@@ -1,0 +1,9 @@
+[
+    {
+        "vulnerability": "Data_Leak",
+        "sources": ["source"],
+        "sanitizers": [],
+        "sinks": ["send"],
+        "implicit": "no"
+    }
+]

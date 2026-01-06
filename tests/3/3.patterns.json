@@ -1,0 +1,9 @@
+[
+    {
+        "vulnerability": "Injection",
+        "sources": ["get_data"],
+        "sanitizers": ["escape_html", "escape_sql"],
+        "sinks": ["db_save"],
+        "implicit": "no"
+    }
+]

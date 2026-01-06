@@ -1,11 +1,12 @@
 #!/bin/bash
 
 SLICES_DIR="specification-master-slices/slices"
+TESTS_DIR="tests"
 OUTPUT_DIR="output"
 VALIDATOR="validate.py"
 
 echo
-find "$SLICES_DIR" -type f -name "*.py" | sort | while read -r source_file; do
+find "$SLICES_DIR" "$TESTS_DIR" -type f -name "*.py" | sort | while read -r source_file; do
     
     pattern_file="${source_file%.py}.patterns.json"
     target_out="${source_file%.py}.output.json"

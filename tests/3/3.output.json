@@ -1,0 +1,16 @@
+[
+    {
+        "vulnerability": "Injection_1",
+        "source": ["get_data", 1],
+        "sink": ["db_save", 4],
+        "flows": [
+            [
+                "explicit", 
+                [
+                    ["escape_html", 2], 
+                    ["escape_sql", 3]
+                ]
+            ]
+        ]
+    }
+]

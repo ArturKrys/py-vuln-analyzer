@@ -1,0 +1,10 @@
+[
+    {
+        "vulnerability": "Overwrite_Check_1",
+        "source": ["get_input", 1],
+        "sink": ["log", 5],
+        "flows": [
+            ["explicit", []]
+        ]
+    }
+]
