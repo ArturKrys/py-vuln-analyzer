@@ -1,6 +1,6 @@
 [
     {
-        "vulnerability": "Data_Leak",
+        "vulnerability": "List",
         "sources": ["source"],
         "sanitizers": [],
         "sinks": ["send"],

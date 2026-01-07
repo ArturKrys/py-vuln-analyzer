@@ -1,0 +1,10 @@
+[
+    {
+        "vulnerability": "DoubleLoop_1",
+        "source": ["source", 1],
+        "sink": ["sink", 17],
+        "flows": [
+            ["implicit", []]
+        ]
+    }
+]

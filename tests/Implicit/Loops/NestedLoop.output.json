@@ -1,0 +1,10 @@
+[
+    {
+        "vulnerability": "Nested_Implicit_1",
+        "source": ["source", 1],
+        "sink": ["sink", 11],
+        "flows": [
+            ["implicit", []]
+        ]
+    }
+]

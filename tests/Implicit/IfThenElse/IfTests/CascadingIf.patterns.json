@@ -1,0 +1,9 @@
+[
+    {
+        "vulnerability": "Cascading_Implicit",
+        "sources": ["source"],
+        "sanitizers": [],
+        "sinks": ["sink"],
+        "implicit": "yes"
+    }
+]

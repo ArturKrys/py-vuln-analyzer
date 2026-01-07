@@ -1,0 +1,9 @@
+[
+    {
+        "vulnerability": "Nested_Implicit",
+        "sources": ["source"],
+        "sanitizers": [],
+        "sinks": ["sink"],
+        "implicit": "yes"
+    }
+]
