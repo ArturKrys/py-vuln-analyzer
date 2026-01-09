@@ -15,5 +15,22 @@
                 []
             ]
         ]
+    },
+    {
+        "vulnerability": "Unpacking_Taint_2",
+        "source": [
+            "c",
+            1
+        ],
+        "sink": [
+            "d",
+            5
+        ],
+        "flows": [
+            [
+                "explicit",
+                []
+            ]
+        ]
     }
 ]

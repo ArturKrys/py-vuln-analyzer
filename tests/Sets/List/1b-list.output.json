@@ -4,7 +4,7 @@
         "source": ["source", 1],
         "sink": ["send", 3],
         "flows": [
-            ["explicit", ["sanit", 3]]
+            ["explicit", [["sanit", 3]]]
         ]
     }
 ]

@@ -269,6 +269,8 @@ class VulnerabilityLabeler:
         self.debug = debug
         self.scope_stack: List[MultiLabelling] = [MultiLabelling()]
 
+
+
     @property
     def state(self) -> MultiLabelling:
         return self.scope_stack[-1]
@@ -321,6 +323,8 @@ class VulnerabilityLabeler:
                 return self.visit_Tuple(node, pc)
             case "List":
                 return self.visit_List(node, pc)
+            case "Dict":
+                return self.visit_Dict(node, pc)
 
             # --- Statements ---
             case "Expr":
@@ -331,7 +335,6 @@ class VulnerabilityLabeler:
                 return self.visit_If(node, pc)
             case "While":
                 return self.visit_While(node, pc)
-
             case "FunctionDef":
                 return self.visit_FunctionDef(node,pc)
 
@@ -458,9 +461,9 @@ class VulnerabilityLabeler:
         return result_ml
 
     def visit_Attribute(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
-        self.log(f"[VISITING ATTRIBUTE] [line {node.get('lineno', 0)}]")
+        self.log(f"[VISITING ATTRIBUTE] '{node}' [line {node.get('lineno', 0)}]")
         obj_taint = self.visit(node.get('value'), pc)
-        return obj_taint
+        return obj_taint.merge(self.visit(node.get('attr'), pc))
 
     def visit_Subscript(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
         self.log(f"[VISITING SUBSCRIPT] [line {node.get('lineno', 0)}]")
@@ -487,8 +490,23 @@ class VulnerabilityLabeler:
             merged_ml = merged_ml.merge(elt_ml)
 
         return merged_ml
+    
+    def visit_Dict(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
+        self.log(f"[VISITING DICT] [line {node.get('lineno', 0)}]")
+        merged_ml = MultiLabel()
 
-    # TODO: Add visit_Dict, more?
+        # Visit all Keys
+        for key in node.get('keys', []):
+            if key is not None:
+                key_ml = self.visit(key, pc)
+                merged_ml = merged_ml.merge(key_ml)
+
+        # Visit all Values
+        for value in node.get('values', []):
+            val_ml = self.visit(value, pc)
+            merged_ml = merged_ml.merge(val_ml)
+
+        return merged_ml
 
     # --------------------------------------------------------------------------
     # STATEMENTS

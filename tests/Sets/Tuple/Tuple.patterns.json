@@ -3,7 +3,7 @@
         "vulnerability": "Tuple_Taint",
         "sources": ["c"],
         "sanitizers": [],
-        "sinks": ["e"],
+        "sinks": ["d"],
         "implicit": "no"
     }
 ]

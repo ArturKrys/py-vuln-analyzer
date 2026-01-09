@@ -1,0 +1,9 @@
+[
+    {
+        "vulnerability": "SensitiveAttr",
+        "sources": ["source"],
+        "sanitizers": [],
+        "sinks": ["sink"],
+        "implicit": "yes"
+    }
+]

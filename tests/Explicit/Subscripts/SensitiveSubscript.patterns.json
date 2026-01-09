@@ -1,0 +1,9 @@
+[
+    {
+        "vulnerability": "SensitiveSubscript",
+        "sources": ["source"],
+        "sanitizers": [],
+        "sinks": ["sink"],
+        "implicit": "yes"
+    }
+]
