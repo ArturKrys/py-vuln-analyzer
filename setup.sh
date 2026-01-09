@@ -7,13 +7,14 @@ if ! command -v python3.12 &> /dev/null; then
     exit 1
 fi
 
-echo "Creating .venv using Python 3.12."
+echo "Creating .venv"
 python3.12 -m venv .venv
 source .venv/bin/activate
+echo "Upgrading pip and installing astexport..."
 pip install --upgrade pip
-
-echo "Installing astexport."
 pip install astexport
 
+
+source .venv/bin/activate
 echo "------------------------------------------------"
 echo "Setup complete."

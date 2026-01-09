@@ -382,40 +382,40 @@ class VulnerabilityLabeler:
         
         self.log(f"[VISITING NAME] '{var_name}' [line {lineno}]")
 
-        if ctx == 'Load':
-            result_ml = MultiLabel()
-            found_in_memory = False
+        if ctx != 'Load':
+            return pc
+        
+        result_ml = MultiLabel()
+        found_in_memory = False
 
-            # Iterate from the most local to the global scope to search for the var_name
-            for scope in reversed(self.scope_stack):
-                if var_name in scope.map:
-                    result_ml = result_ml.merge(scope.get_multilabel(var_name))
-                    found_in_memory = True
-                    
-                    # Check if it's partial in this specific scope
-                    if var_name in scope.partially_defined:
-                        self.log(f"[PARTIAL HIT] '{var_name}' is partially defined in this scope")
-                        for p in self.policy.patterns:
-                                result_ml.add_source(p.name, var_name, lineno)
-                    break
+        # Iterate from the most local to the global scope to search for the var_name
+        for scope in reversed(self.scope_stack):
+            if var_name in scope.map:
+                result_ml = result_ml.merge(scope.get_multilabel(var_name))
+                found_in_memory = True
+                
+                # Check if it's partial in this specific scope
+                if var_name in scope.partially_defined:
+                    self.log(f"[PARTIAL HIT] '{var_name}' is partially defined in this scope")
+                    for p in self.policy.patterns:
+                        result_ml.add_source(p.name, var_name, lineno)
+                break
 
-            for p in self.policy.get_patterns_for_sanitizer(var_name):
-                self.log(f"[SANITIZER ADDED] '{var_name}', pattern '{p.name}' [line {lineno}]")
-                result_ml.add_sanitizer(p.name, var_name, lineno)
+        for p in self.policy.get_patterns_for_sanitizer(var_name):
+            self.log(f"[SANITIZER ADDED] '{var_name}', pattern '{p.name}' [line {lineno}]")
+            result_ml.add_sanitizer(p.name, var_name, lineno)
 
-            for p in self.policy.get_patterns_for_source(var_name):
-                self.log(f"[SOURCE ADDED] '{var_name}', pattern '{p.name}' [line {lineno}]")
+        for p in self.policy.get_patterns_for_source(var_name):
+            self.log(f"[SOURCE ADDED] '{var_name}', pattern '{p.name}' [line {lineno}]")
+            result_ml.add_source(p.name, var_name, lineno)
+
+        # If var_name is unknown, it's treated as a universal source
+        if not found_in_memory:
+            self.log(f"Variable '{var_name}' treated as source (Unknown)")
+            for p in self.policy.patterns:
                 result_ml.add_source(p.name, var_name, lineno)
 
-            # If var_name is unknown, it's treated as a universal source
-            if not found_in_memory:
-                self.log(f"Variable '{var_name}' treated as source (Unknown)")
-                for p in self.policy.patterns:
-                    result_ml.add_source(p.name, var_name, lineno)
-
-            return result_ml
-        
-        return pc
+        return result_ml
 
     def visit_BinOp(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
         self.log(f"[VISITING BINARY OPERATION] [line {node.get('lineno', 0)}]")
@@ -630,21 +630,21 @@ class VulnerabilityLabeler:
                     self.state.set_multilabel(obj_name, existing_ml, keep_partial=is_implicit_creation)
             
             elif target['ast_type'] in ('Tuple', 'List'):
-                    for i, elt in enumerate(target.get('elts', [])):
-                        if elt['ast_type'] == 'Name':
-                            var_name = elt['id']
-                            i_key = str(i)
+                for i, elt in enumerate(target.get('elts', [])):
+                    if elt['ast_type'] == 'Name':
+                        var_name = elt['id']
+                        i_key = str(i)
 
-                            if i_key in rhs_ml.fields:
-                                final_ml = rhs_ml.fields[i_key]
-                            else:
-                                final_ml = merged_ml
+                        if i_key in rhs_ml.fields:
+                            final_ml = rhs_ml.fields[i_key]
+                        else:
+                            final_ml = merged_ml
 
-                            # Merge Implicit Context
-                            final_ml = final_ml.merge(implicit_taint)
+                        # Merge Implicit Context
+                        final_ml = final_ml.merge(implicit_taint)
 
-                            self.check_sinks(self.policy.get_patterns_for_sink(var_name), final_ml, var_name, lineno)
-                            self.state.set_multilabel(var_name, final_ml, keep_partial=False)
+                        self.check_sinks(self.policy.get_patterns_for_sink(var_name), final_ml, var_name, lineno)
+                        self.state.set_multilabel(var_name, final_ml, keep_partial=False)
         
         return MultiLabel()
 
@@ -787,8 +787,7 @@ class VulnerabilityLabeler:
                 if op_type == 'LtE': return left <= right
             except:
                 return None
-
-                
+          
         return None
 
     # This is where the we check to see if the sources of a multilabel collide with the sinks of a given pattern
