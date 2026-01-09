@@ -2,7 +2,7 @@
     {
         "vulnerability": "List_1",
         "source": ["source", 1],
-        "sink": ["send", 4],
+        "sink": ["send", 3],
         "flows": [
             ["explicit", []]
         ]

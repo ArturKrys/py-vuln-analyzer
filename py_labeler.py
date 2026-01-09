@@ -319,6 +319,8 @@ class VulnerabilityLabeler:
                 return self.visit_Subscript(node, pc)
             case "Tuple":
                 return self.visit_Tuple(node, pc)
+            case "List":
+                return self.visit_List(node, pc)
 
             # --- Statements ---
             case "Expr":
@@ -475,8 +477,18 @@ class VulnerabilityLabeler:
             merged_ml = merged_ml.merge(elt_ml)
             
         return merged_ml
-    
-    # TODO: Add visit_List, visit_Dict, more?
+
+    def visit_List(self, node: Dict[str, Any], pc: MultiLabel) -> MultiLabel:
+        self.log(f"[VISITING LIST] [line {node.get('lineno', 0)}]")
+        merged_ml = MultiLabel()
+
+        for elt in node.get('elts', []):
+            elt_ml = self.visit(elt, pc)
+            merged_ml = merged_ml.merge(elt_ml)
+
+        return merged_ml
+
+    # TODO: Add visit_Dict, more?
 
     # --------------------------------------------------------------------------
     # STATEMENTS
