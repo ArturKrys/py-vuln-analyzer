@@ -251,7 +251,7 @@ class MultiLabelling:
     def merge(self, other: MultiLabelling) -> MultiLabelling:
         new_state = MultiLabelling()
         
-        # 1. Union of explicit partials (variables marked partial in either branch)
+        # Union of explicit partials
         new_state.partially_defined = self.partially_defined.union(other.partially_defined)
         
         all_vars = set(self.map.keys()) | set(other.map.keys())
@@ -295,8 +295,6 @@ class VulnerabilityLabeler:
         self.vulnerabilities = Vulnerabilities()
         self.debug = debug
         self.scope_stack: List[MultiLabelling] = [MultiLabelling()]
-
-
 
     @property
     def state(self) -> MultiLabelling:
@@ -396,7 +394,7 @@ class VulnerabilityLabeler:
                     
                     # Check if it's partial in this specific scope
                     if var_name in scope.partially_defined:
-                        self.log(f"[PARTIAL HIT] '{var_name}' is partially defined in scope")
+                        self.log(f"[PARTIAL HIT] '{var_name}' is partially defined in this scope")
                         for p in self.policy.patterns:
                                 result_ml.add_source(p.name, var_name, lineno)
                     break
@@ -455,6 +453,8 @@ class VulnerabilityLabeler:
         func_name = self._get_name(func_node)
         lineno = func_node.get('lineno', 0)
 
+        self.log(f"[VISITING CALL] '{func_name}' [line {node.get('lineno', 0)}]")
+
         args_ml = MultiLabel()
         for arg in node.get('args', []):
             args_ml = args_ml.merge(self.visit(arg, pc))
@@ -481,7 +481,7 @@ class VulnerabilityLabeler:
         attr_name = node.get('attr')
         lineno = node.get('lineno', 0)
         
-        self.log(f"[VISITING ATTRIBUTE] '{node}' [line {lineno}]")
+        self.log(f"[VISITING ATTRIBUTE] '{node.get('value').get('id')}.{node.get('attr')}' [line {lineno}]")
         
         # Extract the base taint of the container.
         container_base_taint = MultiLabel()
@@ -595,7 +595,7 @@ class VulnerabilityLabeler:
                     current_field = existing_ml.fields.get(attr_name, MultiLabel())
                     existing_ml.fields[attr_name] = current_field.merge(merged_ml)
                     
-                    # Check Sinks:
+                    # Check Sinks
                     self.check_sinks(self.policy.get_patterns_for_sink(obj_name), merged_ml, obj_name, lineno)
                     self.check_sinks(self.policy.get_patterns_for_sink(attr_name), merged_ml, attr_name, lineno)
 
@@ -766,7 +766,6 @@ class VulnerabilityLabeler:
         
         if node['ast_type'] == 'Compare':
             left = self._evaluate(node.get('left'))
-            # Get the first operator and first comparator
             ops = node.get('ops', [])
             comparators = node.get('comparators', [])
             
