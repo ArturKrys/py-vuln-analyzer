@@ -1,0 +1,9 @@
+[
+    {
+        "vulnerability": "dictionary",
+        "sources": ["source"],
+        "sanitizers": [],
+        "sinks": ["send"],
+        "implicit": "no"
+    }
+]

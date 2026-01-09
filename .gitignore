@@ -3,4 +3,5 @@ venv/
 .venv/
 output/
 tree/
-.idea/*
+.idea/
+.python-version
