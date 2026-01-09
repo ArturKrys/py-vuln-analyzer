@@ -1,0 +1,87 @@
+[
+    {
+        "vulnerability": "SensitiveSubscript_1",
+        "source": [
+            "c",
+            4
+        ],
+        "sink": [
+            "sink",
+            4
+        ],
+        "flows": [
+            [
+                "explicit",
+                []
+            ]
+        ]
+    },
+    {
+        "vulnerability": "SensitiveSubscript_2",
+        "source": [
+            "c",
+            5
+        ],
+        "sink": [
+            "sink",
+            5
+        ],
+        "flows": [
+            [
+                "explicit",
+                []
+            ]
+        ]
+    },
+    {
+        "vulnerability": "SensitiveSubscript_3",
+        "source": [
+            "source",
+            7
+        ],
+        "sink": [
+            "sink",
+            8
+        ],
+        "flows": [
+            [
+                "explicit",
+                []
+            ]
+        ]
+    },
+    {
+        "vulnerability": "SensitiveSubscript_4",
+        "source": [
+            "source",
+            7
+        ],
+        "sink": [
+            "sink",
+            9
+        ],
+        "flows": [
+            [
+                "explicit",
+                []
+            ]
+        ]
+    },
+    {
+        "vulnerability": "SensitiveSubscript_5",
+        "source": [
+            "d",
+            9
+        ],
+        "sink": [
+            "sink",
+            9
+        ],
+        "flows": [
+            [
+                "explicit",
+                []
+            ]
+        ]
+    }
+]

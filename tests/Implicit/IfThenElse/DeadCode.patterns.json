@@ -1,0 +1,9 @@
+[
+    {
+        "vulnerability": "DeadCode",
+        "sources": ["source"],
+        "sanitizers": [],
+        "sinks": ["sink"],
+        "implicit": "yes"
+    }
+]

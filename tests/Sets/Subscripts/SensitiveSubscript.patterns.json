@@ -1,7 +1,7 @@
 [
     {
         "vulnerability": "SensitiveSubscript",
-        "sources": ["source"],
+        "sources": ["source", "c", "d"],
         "sanitizers": [],
         "sinks": ["sink"],
         "implicit": "yes"

@@ -1,0 +1,14 @@
+[
+    {
+        "vulnerability": "DeadCode_1",
+        "source": ["source", 16],
+        "sink": ["sink", 19],
+        "flows": [["explicit", []]]
+    },
+    {
+    "vulnerability": "DeadCode_1",
+    "source": ["x", 15], 
+    "sink": ["sink", 19],
+    "flows": [["implicit", []]]
+}
+]
