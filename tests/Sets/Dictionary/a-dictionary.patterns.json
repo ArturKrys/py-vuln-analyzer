@@ -1,6 +1,6 @@
 [
     {
-        "vulnerability": "dictionary",
+        "vulnerability": "Dictionary",
         "sources": ["source"],
         "sanitizers": [],
         "sinks": ["send"],
